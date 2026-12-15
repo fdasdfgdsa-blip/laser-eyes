@@ -1,23 +1,31 @@
-# Камера и качество
+# Troubleshooting
 
-## Телефон
+[По-русски](#помощь) · [Home](../README.md)
 
-Подключи [iVCam](https://www.e2esoft.com/ivcam/) на телефоне к клиенту на компьютере. Сначала проверь изображение в клиенте. В обычном режиме Laser Eyes обнови список кнопкой ↻ и выбери e2eSoft iVCam. В Demo.cmd доступен только робот.
-
-Посмотри на разрешение слева от стрелки. Если там 640×480, попробуй увеличить разрешение и качество в самом iVCam. Перезапусти Laser Eyes после изменения настроек. Доступные режимы зависят от телефона и версии iVCam. Для беспроводного соединения проверь стабильность сети.
-
-## Если что-то пошло не так
-
-| Симптом | Что проверить |
+| Symptom | Try this |
 | --- | --- |
-| Установщик не видит py | Установи Python Launcher вместе с Python 3.11 x64 или используй ручную установку из development.md |
-| Виден только робот | Запусти LaserEyes.cmd. Проверь доступ классических приложений к камере в настройках конфиденциальности Windows |
-| Нет видео | Закрой другие программы, которые используют исходную камеру. Проверь подключение телефона и выбери источник заново |
-| Лучи пропали | Повернись к камере, добавь свет перед лицом. Направление оценивается по положению лица. Для стабильного эффекта выбери фиксированное направление |
-| Ошибка OBS | Останови виртуальный вывод в OBS Studio и других копиях Laser Eyes. Проверь установку компонента OBS Virtual Camera и нажми «Повтор» |
-| Камера есть в списке, но не открывается | Восстанови установку OBS Studio. После перемещения программы старая регистрация виртуальной камеры может указывать на отсутствующий файл |
-| В Discord обычное видео | Выбери OBS Virtual Camera вместо iVCam. Отключи конкурирующие фильтры фона и проверь предпросмотр |
-| После смены качества картинка зависла | Формат виртуального устройства изменился. Выбери камеру повторно в Discord или перезапусти его |
-| Низкая частота кадров | Начни с «Оригинала», выключи грозу и сравни показания через пару секунд. Если они стабильны, попробуй Edit 1080p |
+| Setup cannot find Python | Install [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/) with the Python Launcher, then reopen Setup.cmd. |
+| A black window shows an error | Extract the whole ZIP to a writable folder and run Setup.cmd with internet access. Check.cmd runs the tests again and leaves the results visible. |
+| I only see the pilot | Use LaserEyes.cmd. Pick a camera from the top left. Demo.cmd intentionally disables other sources. |
+| Camera missing or busy | Check Windows camera access for desktop apps. Close other camera users. Reconnect the device, click ↻ and select it again. |
+| Video file does not play | Try a local MP4 encoded as H.264. A supported extension does not guarantee a supported codec. |
+| Beams vanish or jump | Face the light and keep both eyes visible. The app follows one face. Try a fixed direction and increase intensity. |
+| OBS error or black picture | Stop other virtual camera producers. Install or repair OBS Studio including its virtual camera component. Click Retry output, then reselect OBS Virtual Camera in the receiving app. |
+| Choppy video | Choose 720p for large sources or Source size for a small camera. Start with Natural, then add one effect at a time. If capture is still slow, lower the source resolution in its own driver. |
+| Old image after a format change | Toggle video in the receiving app. Some clients choose a format only when they open the camera. |
 
-Если нужно немедленно убрать картинку из звонка, выключи камеру в самом Discord. Клавиша 0 отключает только эффекты.
+# Помощь
+
+[Главная](README.ru.md)
+
+| Что случилось | Что попробовать |
+| --- | --- |
+| Установщик не видит Python | Установи [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/) с Python Launcher. Снова открой Setup.cmd. |
+| В чёрном окне ошибка | Распакуй весь архив в папку, куда можно записывать файлы. Подключись к интернету и запусти Setup.cmd. После установки Check.cmd повторит проверку и оставит результат на экране. |
+| Виден только робот | Открой LaserEyes.cmd и выбери камеру слева вверху. В Demo.cmd доступен только робот. |
+| Камера занята или пропала | Разреши доступ к камере для классических приложений в Windows. Закрой другие программы, использующие камеру. Переподключи устройство, нажми ↻ и выбери его снова. |
+| Видео не открывается | Попробуй локальный MP4 с кодеком H.264. Поддержка зависит от кодека внутри файла. |
+| Лучи пропадают | Встань лицом к свету. Оба глаза должны быть видны. Проверь силу эффекта и попробуй фиксированное направление. |
+| Ошибка OBS или чёрный экран | Останови вывод из других приложений. Установи или восстанови OBS Studio с компонентом виртуальной камеры. Нажми «Повторить вывод» и заново выбери OBS Virtual Camera в приложении для звонков. |
+| Видео тормозит | Для большого кадра попробуй 720p, для маленького оставь размер источника. Начни с естественных цветов и добавляй эффекты по одному. Если задержка осталась, снизь разрешение в настройках самой камеры. |
+| После смены размера картинка застыла | Выключи и снова включи видео в приложении для звонков. Некоторые программы определяют размер кадра только при подключении. |

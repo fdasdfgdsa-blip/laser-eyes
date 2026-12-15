@@ -1,54 +1,54 @@
 # Laser Eyes
 
-Пробел — и из глаз летят лазеры. Для тех случаев, когда на созвоне уже всё сказано.
+[По-русски](docs/README.ru.md) · [Troubleshooting](docs/guide.md) · [Build your own effect](docs/development.md)
 
-![Синтетический кадр из деморежима с лазерами и молниями](docs/demo.png)
+Turn a webcam, a phone camera or a video file into a live effects feed on Windows. Aim lasers with your head, mix lightning with a burst of embers, or press **5** for a 17-second show.
 
-Приложение для Windows обрабатывает видео с вебки или телефона через iVCam. Эффекты можно смотреть в окне или передавать в Discord через OBS Virtual Camera. Есть яркие вспышки.
+![Laser Eyes in preview mode. The demo pilot fires violet beams. Controls for beam style, color, intensity and output size are on the right.](docs/demo.png)
 
-## Как запустить на Windows
+**Try it without a camera.** Laser Eyes starts with an animated pilot. Nothing is sent to a virtual camera until you turn on output. Some effects include bright flashes. Use **Reduce flashes** and lower the intensity before trying the show if needed.
 
-**Уже запускал раньше?** Открой папку с программой и дважды нажми **LaserEyes.cmd**.
+## Start here
 
-### Первый запуск
+1. Install [Python 3.11 for 64-bit Windows](https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe) with **Install Now**. Skip this if you already have Python 3.11 x64.
+2. [Download the project ZIP](https://github.com/fdasdfgdsa-blip/laser-eyes/archive/refs/heads/main.zip). Right-click it, select **Extract All** and open the extracted folder.
+3. Double-click **LaserEyes.cmd**. The first run downloads dependencies and tests the installation. Keep the console window open. When you see the pilot, press **Space**.
 
-1. **[Скачай Python 3.11 для Windows (64 бит)](https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe)**. Открой скачанный файл и нажми **Install Now**. Если Python 3.11 уже установлен, пропусти этот шаг.
-2. **[Скачай Laser Eyes в ZIP-архиве](https://github.com/fdasdfgdsa-blip/laser-eyes/archive/refs/heads/main.zip)**. В папке «Загрузки» нажми правой кнопкой на **laser-eyes-main.zip** и выбери **Извлечь всё → Извлечь**.
-3. **Открой распакованную папку** и дважды нажми **LaserEyes.cmd**. Если Windows скрывает расширения файлов, ищи **LaserEyes**. Откроется чёрное окно. Оставь его открытым — программа сама скачает всё необходимое через интернет.
-4. **Когда увидишь себя на экране, нажми пробел.** Из глаз полетят лазеры. Ещё раз нажми пробел, чтобы их выключить.
+Next time, open **LaserEyes.cmd** directly. **Demo.cmd** limits the input to the pilot and skips camera enumeration. Use the **RU** or **EN** button to change languages.
 
-**Используешь телефон вместо вебки?** Перед запуском подключи его через iVCam. Если видишь другую камеру, выбери **e2eSoft iVCam** в списке вверху окна.
+## Choose a source
 
-**Хочешь попробовать без камеры?** Открой **Demo.cmd** и нажми **5**. Робот покажет все эффекты.
-
-**Программа не открылась?** Запусти **Setup.cmd**, дождись надписи **Ready** и снова открой **LaserEyes.cmd**. Если появилась ошибка, загляни в [инструкцию по решению проблем](docs/guide.md).
-
-## Как попасть в Discord
-
-Установи [OBS Studio](https://obsproject.com/download) с компонентом Virtual Camera. В Laser Eyes нажми **Discord · Включить**. Дождись зелёной кнопки. В Discord открой **Настройки пользователя → Голос и видео → Камера** и выбери **OBS Virtual Camera**. Проверь предпросмотр перед звонком. Оставь Laser Eyes открытым.
-
-Кнопка включает локальную виртуальную камеру. Приложения с доступом к ней могут получать изображение. Сам Laser Eyes не входит в Discord, не начинает звонок и не включает микрофон. Не включай одновременно вывод виртуальной камеры в OBS Studio.
-
-## Управление
-
-Клавиши работают, когда окно Laser Eyes активно. Первые четыре эффекта можно совмещать.
-
-| Клавиша | Что произойдёт |
+| What you have | What to do |
 | --- | --- |
-| 1 или пробел | Включить или выключить лазеры. Выбери цвет и направление внизу |
-| 2 | Включить или выключить грозу |
-| 3 | Запустить огненную волну на 2,5 секунды |
-| 4 | Замедлить видео на 3 секунды. Повторное нажатие вернёт прямой эфир |
-| 5 | Запустить или остановить сценку на 17 секунд. Она выбирает сиреневые лучи и направление по лицу |
-| 0 | Сбросить эффекты. Вывод видео останется включённым |
-| F1 | Открыть подсказки |
-| F11 или двойной щелчок | Развернуть видео на весь экран или вернуть панели |
-| Esc | Выйти из полноэкранного режима |
+| Built-in webcam, USB camera or capture card | Pick it from the top-left list. Use ↻ to refresh the list and return to the pilot. |
+| Phone | Connect it using a webcam app or USB webcam mode. Once Windows exposes a DirectShow camera, select that device. |
+| Local video | Click **File…** and choose an MP4, MOV, MKV, AVI or WebM clip. Playback loops silently. Codec support varies. |
+| No camera | Stay in demo mode. You can try every effect and even send the pilot to a call. |
 
-## Качество и приватность
+## Send effects to a call or stream
 
-**Оригинал** оставляет размер камеры. **Edit** меняет контраст, цвет и резкость и увеличивает изображение с сохранением пропорций. Для входа 640×480 режим 1080p даст 1440×1080, а 2160p даст 2880×2160. Увеличение не восстановит потерянные при съёмке детали. На экране показаны вход, выход и скорость обработки до передачи в Discord.
+Install [OBS Studio](https://obsproject.com/download) with **OBS Virtual Camera**. Click **Virtual camera** in Laser Eyes. When **OBS LIVE** appears, select **OBS Virtual Camera** as the video source in Discord, Zoom, Teams, a browser or another compatible app. Check the preview there before joining a call.
 
-При запуске передача выключена. При смене источника её нужно включить заново. Программа не сохраняет кадры на диск. Для замедления она временно хранит их в оперативной памяти. Распознавание выполняется локально для самого крупного лица в кадре.
+Only one program should feed OBS Virtual Camera at a time. Leave the virtual camera output in OBS Studio stopped. **Stop output** stops the feed. Switching sources also stops output and clears active effects. Laser Eyes never joins a meeting or changes your microphone.
 
-[Настройка и решение проблем](docs/guide.md) · [Устройство проекта и тесты](docs/development.md) · [Лицензия модели YuNet](LICENSE-YuNet.txt)
+## Mix effects
+
+| Key | Action |
+| --- | --- |
+| Space or 1 | Toggle Classic beams, Helix or Eye glow. Choose a color and direction in Beam controls. |
+| 2 | Toggle lightning |
+| 3 | Trigger a 2.5-second burst with drifting embers |
+| 4 | Slow down for up to 3 seconds, then return to live video |
+| 5 | Play or stop the show |
+| 6 | Toggle Prism, an animated RGB split |
+| 0 | Reset effects. Video output stays on. |
+| F11 or double-click the preview | Toggle full screen. Esc exits full screen. |
+| F1 | Open help |
+
+Shortcuts work while the window has focus. Face tracking follows the largest detected face. Fixed directions work well if you want to keep the beams steady. The **Picture** controls change the base image independently of the effects.
+
+**Resolution.** Source size keeps the input dimensions. The 720p, 1080p and 2160p presets fit the image into the selected size without cropping or stretching. A 640×480 camera at 1080p produces 1440×1080. Upscaling cannot recover missing detail. FPS measures processing in Laser Eyes, not the receiving app.
+
+**Privacy.** Camera frames and face landmarks are processed locally. The app does not record video or audio. Slow motion stores a short frame buffer in memory. Visual preferences are saved locally. Camera selection, file paths and output state are not stored in the app preferences. Other applications can receive frames while virtual output is active.
+
+[Installation help](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [Model and dependencies](docs/development.md#third-party-components)

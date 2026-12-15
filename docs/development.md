@@ -1,24 +1,38 @@
-# Разработка
+# Development
 
-Целевая среда — Windows x64, CPython 3.11 с Tk. Запускай команды из корня проекта в PowerShell.
+Windows x64 and CPython 3.11 are the tested environment. Run from the repository root in PowerShell.
 
 ~~~powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\Setup.cmd
 .\.venv\Scripts\python.exe app.py --demo
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-Для реальной камеры убери флаг --demo. Тесты используют синтетические данные и подменяют виртуальную камеру. Для ручной проверки открой демо, нажми 5, дождись сброса эффектов, переключи качество и проверь вход OBS Virtual Camera в предварительном просмотре Discord.
+To try a camera or a local file, omit --demo. Setup installs pinned packages in .venv, checks dependencies and runs the tests. Check.cmd reruns the tests without downloading packages. Tests use synthetic frames, a temporary two-frame video, an offscreen Qt window and a mock virtual camera.
 
-## Как проходит кадр
+## Frame path
 
-1. app.py получает BGR-кадр через DirectShow либо из demo.py. В обычном режиме YuNet оценивает пять точек лица на уменьшенной копии. Координаты возвращаются в систему исходного кадра.
-2. quality.py применяет цветовую матрицу и повышает локальный контраст в режимах Edit.
-3. effects.py выбирает кадр для замедления и рисует грозу, лучи и огонь. Для буфера отведено до 125 кадров с бюджетом около 128 МиБ. На высоком разрешении глубина замедления уменьшается.
-4. quality.scale увеличивает готовый кадр. app.py отправляет его в pyvirtualcam при включённом выводе. Поток Tk забирает последний кадр для предпросмотра, пропуская устаревшие.
-5. Расписание сценки определено в App.update_modes. Для нового эффекта проверь также App.switch, App.__init__, Effects.render, горячие клавиши и тесты.
+1. **sources.py** lists DirectShow devices except OBS Virtual Camera, decodes a looping local clip or opens the demo. Tracker runs YuNet on a reduced image and maps five smoothed landmarks back to original pixels. **demo.py** supplies matching synthetic landmarks.
+2. **studio.py** owns the capture thread. Each source switch increments a generation number, stops output and clears the pending frame. Frames from an earlier generation cannot be published. The GUI polls only the latest frame.
+3. **timeline.py** computes a Mix at a monotonic timestamp. **effects.py** delays both the frame and landmarks for slow motion, composites the active layers and blends with the original. The delay line holds at most 125 frames with a target budget of 128 MiB. High resolutions can shorten the visible delay.
+4. **quality.py** applies a color look before rendering and resizes afterwards. The virtual camera adapter uses BGR and pads odd dimensions by one pixel if needed.
+5. **app.py** builds a PySide6 window. User preferences use QSettings under LaserEyes/Studio. Source names, media paths, activation state and frames are excluded.
 
-## Сторонние материалы
+## Add an effect
 
-В комплект входит [YuNet из OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), файл face_detection_yunet_2023mar.onnx под именем face.onnx. Автор модели — Shiqi Yu. Условия MIT приведены в [LICENSE-YuNet.txt](../LICENSE-YuNet.txt). Контрольную сумму проверяет tests/test_app.py. Эта лицензия относится к модели. Python-пакеты устанавливаются отдельно по requirements.txt, OBS и iVCam в архив не входят.
+For a first experiment, add a fourth beam style. Add matching Russian and English entries in Window.build, extend the style count in restore_preferences, then implement the new style in effects.lasers. Draw into the existing grayscale mask to reuse glow and intensity. Use elapsed seconds for motion. Never assume a fixed FPS.
+
+For an independent layer, add timing to Mix.at and Mix.toggle, pass the active start time through Studio.process and draw inside Effects.render before the final blend. Update the button key mapping, both help strings, both READMEs and tests. Verify zero intensity, missing landmarks, reset and the low-flash option. Keep file access and downloads out of the rendering loop.
+
+## Manual release checks
+
+- Extract a clean ZIP to a path containing spaces, launch Demo.cmd, toggle all effects and change languages.
+- Open LaserEyes.cmd, try an available camera and a local file, then switch back to demo. Output must stay off.
+- In an isolated preview, test OBS Virtual Camera with the pilot, switch output sizes and confirm that selecting a new input stops transmission.
+- Check keyboard controls, high DPI and window resizing. Never include a real camera frame or local user path in a screenshot.
+
+## Third-party components
+
+The bundled [YuNet model](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu is face_detection_yunet_2023mar.onnx renamed to face.onnx. Its [MIT notice](../LICENSE-YuNet.txt) covers the model. The SHA-256 digest is checked by tests/test_app.py.
+
+[NumPy](https://pypi.org/project/numpy/), [OpenCV](https://pypi.org/project/opencv-python/), [PySide6 Essentials](https://pypi.org/project/PySide6-Essentials/), [cv2-enumerate-cameras](https://pypi.org/project/cv2-enumerate-cameras/) and [pyvirtualcam](https://pypi.org/project/pyvirtualcam/) are installed separately. See the packages for their licenses. OBS Studio and phone webcam drivers are separate installations.
