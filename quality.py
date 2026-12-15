@@ -24,18 +24,6 @@ def grade(frame):
     return cv.add(result, cv.merge([delta] * 3), dtype=cv.CV_8U)
 
 
-def scale(frame, height):
-    h, w = frame.shape[:2]
-    if h >= height:
-        return frame
-    return cv.resize(
-        frame, (round(w * height / h / 2) * 2, height), interpolation=cv.INTER_CUBIC
-    )
-
-
-"""Output geometry. Fit inside a landscape or portrait box without cropping."""
-
-
 def output_size(width, height, target):
     if not target:
         return width, height

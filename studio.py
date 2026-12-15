@@ -2,7 +2,7 @@
 
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import cv2 as cv
 import numpy as np
@@ -25,7 +25,7 @@ class Settings:
     mirror: bool = False
     look: int = 0
     height: int = 0
-    mix: Mix = Mix()
+    mix: Mix = field(default_factory=Mix)
 
 
 ERRORS = (RuntimeError, ValueError, OSError, ImportError, TypeError, cv.error)

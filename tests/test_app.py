@@ -1,13 +1,12 @@
 import hashlib
 import unittest
-from unittest.mock import Mock, patch
+from pathlib import Path
 
 import numpy as np
 
-from app import App, base
 from demo import Demo
 from effects import Effects
-from quality import grade, scale
+from quality import grade, resize
 from sources import Tracker
 
 
@@ -17,7 +16,7 @@ class Tests(unittest.TestCase):
         self.fx = Effects()
 
     def test_model(self):
-        path = base / "face.onnx"
+        path = Path(__file__).resolve().parents[1] / "face.onnx"
         self.assertEqual(
             hashlib.sha256(path.read_bytes()).hexdigest(),
             "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
@@ -27,9 +26,9 @@ class Tests(unittest.TestCase):
 
     def test_modes(self):
         self.assertEqual(grade(self.f).dtype, np.uint8)
-        self.assertEqual(scale(self.f, 1080).shape, (1080, 1440, 3))
-        self.assertEqual(scale(self.f, 2160).shape, (2160, 2880, 3))
-        self.assertIs(scale(self.f, 0), self.f)
+        self.assertEqual(resize(self.f, 1080).shape, (1080, 1440, 3))
+        self.assertEqual(resize(self.f, 2160).shape, (2160, 2880, 3))
+        self.assertIs(resize(self.f, 0), self.f)
 
     def test_effects(self):
         src = Demo()
@@ -57,39 +56,3 @@ class Tests(unittest.TestCase):
         self.assertEqual(out[0, 0, 0], 4)
         self.fx.render(self.f, None, 2, (None,) * 4, None, None)
         self.assertFalse(self.fx.buffer)
-
-    def test_camera_switch(self):
-        a = App.__new__(App)
-        a.cam = Mock()
-        a.cam.current.return_value = 0
-        a.devices = [Mock(index=2)]
-        a.r = Mock()
-        a.broadcast = True
-        a.choose()
-        self.assertFalse(a.broadcast)
-
-    @patch("pyvirtualcam.Camera")
-    def test_output(self, cam):
-        a = App.__new__(App)
-        a.output = None
-        a.fps = 24
-        a.broadcast = False
-        a.publish(self.f)
-        cam.assert_not_called()
-        a.broadcast = True
-        cam.side_effect = lambda **kw: Mock(**kw)
-        a.publish(self.f)
-        first = a.output
-        first.send.assert_called_once()
-        a.publish(scale(self.f, 480))
-        first.close.assert_called_once()
-        self.assertEqual(a.output.height, 480)
-        a.broadcast = False
-        a.publish(self.f)
-        self.assertIsNone(a.output)
-        cam.side_effect = RuntimeError("simulated busy camera")
-        a.broadcast = True
-        with patch("builtins.print"):
-            a.publish(self.f)
-        self.assertTrue(a.failed)
-        self.assertFalse(a.broadcast)

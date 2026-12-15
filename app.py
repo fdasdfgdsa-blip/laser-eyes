@@ -1,444 +1,626 @@
-"""Laser Eyes desktop preview and optional OBS output for Windows."""
+"""Laser Eyes — a local webcam effects studio."""
 
+import itertools
 import math
 import sys
-import threading
 import time
-import tkinter as tk
 from pathlib import Path
-from queue import Empty, SimpleQueue
-from tkinter import filedialog, ttk
 
-import cv2 as cv
-import numpy as np
-from PIL import Image, ImageTk
+from PySide6.QtCore import QLocale, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
 
-from effects import Effects
-from quality import grade, scale
-from sources import Source, Tracker, cameras, rate
+from sources import Source, cameras
+from studio import Studio
 
-base = Path(__file__).resolve().parent
-cv.setNumThreads(3)
+ROOT = Path(__file__).parent
+ACCENT = "#ad96ff"
+THEME = """
+QWidget {background:#0d0e14; color:#f1f1f8; font: 14px 'Segoe UI';}
+QLabel {background:transparent;}
+QLabel[role="brand"] {font: 800 20px 'Segoe UI'; letter-spacing:2px;}
+QLabel[role="caption"] {color:#a1a4b9; font:600 11px 'Segoe UI'; letter-spacing:1.5px;}
+QLabel[role="title"] {font:700 17px 'Segoe UI';}
+QLabel[role="small"] {color:#a6a8bb; font:12px 'Segoe UI';}
+QLabel[role="stat"] {color:#b4b8ce; font:12px 'Consolas';}
+QFrame#card {background:#171821;border-radius:16px;}
+QFrame#rule {background:#2b2c39;}
+QPushButton, QComboBox {background:#20222e;border:1px solid #303340;border-radius:9px; padding:7px 12px; min-height:20px; font-weight:600;}
+QPushButton:hover, QComboBox:hover {background:#303243;border-color:#595c71;}
+QPushButton:focus, QComboBox:focus {border-color:#b8a4ff;}
+QPushButton:checked {background:#362c59;border-color:#ab91ff;color:#e4d9ff;}
+QPushButton#primary {background:#b49aff; color:#170d30;border:none;padding:10px 18px;font-weight:700;}
+QPushButton#primary:hover {background:#cabaff;}
+QPushButton#primary:checked {background:#66e8be;color:#062e24;}
+QPushButton:disabled,QComboBox:disabled {color:#77788b;}
+QPushButton#tile {padding:10px 3px; text-align:center; font:600 13px 'Segoe UI';border-radius:11px;}
+QComboBox {padding-right:30px;}
+QComboBox::drop-down {width:23px;border:none;}
+QComboBox QAbstractItemView {background:#252635;selection-background-color:#503e83;outline:0px;padding:4px;}
+QScrollArea {border:0;background:#171821;}
+QScrollBar:vertical {width:7px;background:#171821;}
+QScrollBar::handle:vertical {background:#4b4c60;border-radius:3px;min-height:26px;}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
+QCheckBox {spacing:8px; background:transparent;font:13px 'Segoe UI';}
+QCheckBox::indicator {width:17px;height:17px;border-radius:6px;border:1px solid #56576b;background:#242533;}
+QCheckBox::indicator:checked {background:#b49aff;border:3px solid #433967;width:13px;height:13px;}
+QSlider {background:transparent;}
+QSlider::groove:horizontal {height:5px;border-radius:2px;background:#393b4e;}
+QSlider::sub-page:horizontal {background:#a78af6;border-radius:2px;}
+QSlider::handle:horizontal {width:15px;margin:-5px 0;border-radius:7px;background:#e6dfff;}
+QToolTip {color:white;background:#2c2d40;border:1px solid #55576d;padding:5px;}
+"""
 
 
-class App:
-    def __init__(self, r):
-        self.r = r
-        r.title("Laser Eyes")
-        r.geometry("1024x780")
-        r.minsize(890, 480)
-        bg = "#11121a"
-        r.configure(bg=bg)
-        self.starts = (None,) * 4
-        self.scene = None
-        self.fx = Effects()
-        self.mirror = True
-        self.angle = None
-        self.color = (255, 109, 203)
-        self.broadcast = False
-        self.output = None
-        self.failed = False
-        self.frames = SimpleQueue()
-        self.source = None
-        self.running = True
+def symbol(name):
+    """Small vector glyphs for the mixer and window icon."""
+    img = QPixmap(72, 72)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(3, 3)
+    colors = [
+        "#bea5ff",
+        "#76cbff",
+        "#ff9974",
+        "#63e3ca",
+        "#ffc7ec",
+        "#f2d579",
+        "#b69aff",
+    ]
+    p.setPen(QPen(QColor(colors[name]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+    def path(*points):
+        for a, b in itertools.pairwise(points):
+            p.drawLine(*a, *b)
+
+    if name == 0:
+        path((2, 6), (10, 9), (7, 12), (2, 9))
+        path((22, 6), (14, 9), (17, 12), (22, 9))
+        path((7, 13), (4, 21))
+        path((17, 13), (14, 21))
+    elif name == 1:
+        path((14, 2), (4, 14), (11, 14), (9, 22), (20, 9), (13, 9), (14, 2))
+    elif name == 2:
+        for i in range(8):
+            a = i * math.pi / 4
+            path(
+                *[
+                    (round(12 + math.cos(a) * r), round(12 + math.sin(a) * r))
+                    for r in (4, 10 if i % 2 == 0 else 8)
+                ]
+            )
+    elif name == 3:
+        p.drawEllipse(3, 3, 18, 18)
+        path((12, 7), (12, 12), (16, 14))
+    elif name == 4:
+        p.drawEllipse(2, 6, 12, 12)
+        p.setPen(QPen(QColor("#77deff"), 1.8))
+        p.drawEllipse(10, 6, 12, 12)
+    elif name == 5:
+        path(
+            (3, 8),
+            (10, 10),
+            (12, 19),
+            (14, 10),
+            (21, 8),
+            (14, 6),
+            (12, 1),
+            (10, 6),
+            (3, 8),
+        )
+        path((19, 15), (19, 21))
+        path((16, 18), (22, 18))
+    else:
+        p.setPen(Qt.NoPen)
+        for i, c in enumerate(("#cabaff", "#9c76ff", "#6ae5d1")):
+            p.setBrush(QColor(c))
+            p.drawRoundedRect(2 + i * 7, 3 + 3 * i, 5, 16 - i * 2, 2, 2)
+    p.end()
+    return QIcon(img)
+
+
+def box(parent, vertical=False, spacing=10, pad=0):
+    layout = (QVBoxLayout if vertical else QHBoxLayout)(parent)
+    layout.setContentsMargins(pad, pad, pad, pad)
+    layout.setSpacing(spacing)
+    return layout
+
+
+def row(layout, spacing=8):
+    line = box(None, spacing=spacing)
+    layout.addLayout(line)
+    return line
+
+
+def label(layout, text, role="small"):
+    item = QLabel(text)
+    item.setProperty("role", role)
+    layout.addWidget(item)
+    return item
+
+
+def button(layout, text, slot, tip="", toggle=False):
+    item = QPushButton(text)
+    item.setCursor(Qt.PointingHandCursor)
+    item.setCheckable(toggle)
+    item.setToolTip(tip)
+    item.clicked.connect(slot)
+    layout.addWidget(item)
+    return item
+
+
+class DropDown(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#bab9cf"), 1.6, Qt.SolidLine, Qt.RoundCap))
+        x, y = self.width() - 18, self.height() // 2
+        p.drawLine(x - 4, y - 2, x, y + 2)
+        p.drawLine(x, y + 2, x + 4, y - 2)
+        p.end()
+
+
+def combo(layout, values, slot):
+    item = DropDown()
+    item.addItems(values)
+    item.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    item.currentIndexChanged.connect(slot)
+    layout.addWidget(item)
+    return item
+
+
+class Preview(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setStyleSheet("background:#06070b;border-radius:12px;color:#c3badf;")
+        self.setWordWrap(True)
+
+    def put(self, f):
+        h, w = f.shape[:2]
+        image = QImage(f.data, w, h, f.strides[0], QImage.Format_BGR888)
+        self.setPixmap(
+            QPixmap.fromImage(
+                image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+        )
+
+
+class Window(QWidget):
+    def __init__(self, demo=False, language=None):
+        super().__init__()
+        self.demo = demo
+        self.prefs = QSettings("LaserEyes", "Studio")
+        self.language = language or self.prefs.value(
+            "language", QLocale.system().name()[:2]
+        )
+        self.engine = Studio()
+        self.restore_preferences()
+        self.setWindowTitle("Laser Eyes")
+        self.setWindowIcon(symbol(6))
+        self.setMinimumSize(820, 550)
+        area = self.screen().availableGeometry()
+        self.resize(min(1180, area.width() - 32), min(754, area.height() - 56))
+        self.setStyleSheet(THEME)
+        self.root = box(self, True, 0)
         self.full = False
-        self.top = tk.Frame(r, bg=bg)
-        self.bottom = tk.Frame(r, bg=bg)
-        self.top.pack(fill="x", padx=18, pady=14)
-        self.bottom.pack(side="bottom", fill="x", padx=18, pady=15)
-        self.view = tk.Label(r, bg="#08090e", bd=0)
-        self.view.pack(fill="both", expand=True)
-
-        def label(parent, text, sz=10):
-            return tk.Label(
-                parent, text=text, font=("Segoe UI", sz, "bold"), fg="#ededfa", bg=bg
-            )
-
-        def btn(parent, text, action):
-            return tk.Button(
-                parent,
-                text=text,
-                command=action,
-                bg="#292b3b",
-                fg="white",
-                activebackground="#424663",
-                activeforeground="white",
-                relief="flat",
-                bd=0,
-                padx=12,
-                pady=9,
-                font=("Segoe UI", 10, "bold"),
-                cursor="hand2",
-                takefocus=False,
-            )
-
-        label(self.top, "LASER  EYES", 15).pack(side="left")
-        btn(self.top, "На весь экран  F11", self.screen).pack(side="right")
-        btn(self.top, "Зеркало", self.flip).pack(side="right", padx=8)
-        self.cam = ttk.Combobox(self.top, state="readonly", width=22)
-        self.cam.pack(side="right", ipady=4)
-        self.cam.bind("<<ComboboxSelected>>", self.choose)
-        btn(self.top, "↻", self.refresh).pack(side="right", padx=5)
-        self.controls = tk.Frame(self.bottom, bg=bg)
-        self.controls.pack(side="top", fill="x", pady=(0, 10))
-        self.buttons = []
-        for i, name in enumerate(
-            [
-                "1   Лазеры",
-                "2   Гроза",
-                "3   Взрыв",
-                "4   Замедление",
-                "5   Как в ролике",
-                "0   Сброс",
-            ]
-        ):
-            b = btn(self.controls, name, lambda j=i: self.switch(j))
-            b.pack(side="left", expand=True, fill="x", padx=3)
-            self.buttons.append(b)
-            r.bind(str((i + 1) % 6), lambda e, j=i: self.switch(j))
-        self.cast = btn(self.top, "Камера OBS · Включить", self.toggle_cast)
-        self.cast.pack(side="left", padx=10)
-        self.quality = 1080
-        self.fps = 24
-        row = tk.Frame(self.bottom, bg=bg)
-        row.pack(side="top", fill="x", pady=(0, 8))
-        label(row, "Качество").pack(side="left", padx=8)
-        self.mode = ttk.Combobox(
-            row,
-            state="readonly",
-            width=23,
-            values=["Оригинал", "Edit · 1080p", "Edit · 2160p"],
-        )
-        self.mode.current(1)
-        self.mode.pack(side="left")
-        self.mode.bind("<<ComboboxSelected>>", self.set_quality)
-        self.info = label(row, "")
-        self.info.pack(side="left", padx=12)
-        btn(row, "Помощь  F1", self.help).pack(side="right")
-        r.bind("<F1>", self.help)
-        self.tick()
-        self.status = label(self.bottom, "Подключение…")
-        self.status.pack(side="left", padx=12)
-        label(self.bottom, "Пробел  ·  Лазеры").pack(side="left", padx=10)
-        for hexcode, c in [
-            ("#ffe5ff", (255, 109, 203)),
-            ("#bb60ff", (255, 40, 164)),
-            ("#21dafa", (255, 207, 0)),
-            ("#ff284e", (35, 35, 255)),
-        ]:
-            sw = btn(self.bottom, " ", lambda c=c: setattr(self, "color", c))
-            sw.configure(bg=hexcode, padx=10, pady=4)
-            sw.pack(side="right", padx=3)
-        self.aim = ttk.Combobox(
-            self.bottom,
-            state="readonly",
-            values=["По лицу", "Влево", "Вниз", "Вправо", "Вверх"],
-            width=10,
-        )
-        self.aim.current(0)
-        self.aim.pack(side="right", padx=8, ipady=4)
-        self.aim.bind("<<ComboboxSelected>>", self.direction)
-        r.bind("<space>", self.toggle)
-        r.bind("<F11>", self.screen)
-        r.bind("<Escape>", lambda e: self.screen() if self.full else None)
-        self.view.bind("<Double-Button-1>", self.screen)
-        r.protocol("WM_DELETE_WINDOW", self.close)
-        self.demo_only = "--demo" in sys.argv
-        if not self.demo_only:
-            btn(row, "Видео", self.open_clip).pack(side="right")
-        if self.demo_only:
-            self.devices = [Source("Демо · без камеры")]
-            self.cam["values"] = [self.devices[0].name]
-            self.cam.current(0)
-            self.choose()
-        else:
+        self.shortcuts = []
+        self.sources = [Source()]
+        self.build()
+        if not demo:
             self.refresh()
-        threading.Thread(target=self.worker, daemon=True).start()
-        self.show()
+        for key in range(7):
+            self.shortcut(str(key), lambda k=key: self.engine.toggle(k))
+        self.shortcut("Space", lambda: self.engine.toggle(1))
+        self.shortcut("F1", self.help)
+        self.shortcut("F11", self.fullscreen)
+        self.shortcut("Esc", lambda: self.fullscreen() if self.full else None)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.paint_frame)
+        self.timer.start(16)
+        self.engine.start()
 
-    def help(self, event=None):
-        from tkinter.messagebox import showinfo
+    def restore_preferences(self):
+        for field, count in (("look", 4), ("style", 3)):
+            value = self.prefs.value(field, 0, type=int)
+            self.engine.configure(**{field: value if 0 <= value < count else 0})
+        for field in ("calm", "mirror"):
+            self.engine.configure(**{field: self.prefs.value(field, False, type=bool)})
+        color = QColor(self.prefs.value("color", "#b568ff"))
+        if color.isValid():
+            self.engine.configure(color=color.getRgb()[:3][::-1])
+        strength = self.prefs.value("strength", 85, type=int)
+        self.engine.configure(strength=max(0, min(100, strength)) / 100)
 
-        showinfo(
-            "Laser Eyes · Подсказки",
-            "1 или пробел — лазеры. 2 — гроза. 3 — вспышка.\n4 — замедление. 5 — сценка на 17 секунд. 0 — сброс.\n\n"
-            "Для видеосвязи нажмите «Включить», затем выберите OBS Virtual Camera в настройках видео приложения. "
-            "Если камера занята, остановите вывод в OBS Studio. После смены источника включите передачу снова.\n\n"
-            "Слева от стрелки указано разрешение камеры, справа — выход после увеличения. "
-            "Если картинка тормозит, выберите «Оригинал».",
-            parent=self.r,
+    def shortcut(self, key, fn):
+        sc = QShortcut(QKeySequence(key), self)
+        sc.setAutoRepeat(False)
+        sc.activated.connect(fn)
+        self.shortcuts.append(sc)
+
+    def tr2(self, ru, en):
+        return ru if self.language == "ru" else en
+
+    def build(self):
+        t = self.tr2
+        cfg = self.engine.settings
+        self.body = QWidget()
+        self.root.addWidget(self.body)
+        shell = box(self.body, True, 16, 20)
+        head = row(shell, 10)
+        label(head, "").setPixmap(symbol(6).pixmap(28, 28))
+        label(head, "LASER EYES", "brand")
+        head.addStretch()
+        self.indicator = label(head, "", "caption")
+        button(head, t("EN", "RU"), self.locale_swap, t("English", "Русский"))
+        button(head, "?  F1", self.help, t("Подсказки", "Help"))
+        self.cast = button(
+            head,
+            "",
+            self.engine.cast,
+            t("Вывод через OBS Virtual Camera", "Send to OBS Virtual Camera"),
+            True,
         )
+        self.cast.setObjectName("primary")
+        self.cast.setMinimumWidth(188)
+        content = row(shell, 16)
+        main = box(None, True, 12)
+        self.main_layout = main
+        content.addLayout(main, 1)
+        self.sourcebar = row(main)
+        self.inputs = combo(self.sourcebar, [], self.select)
+        self.inputs.setDisabled(self.demo)
+        self.sourcebar.setStretch(0, 1)
+        self.populate()
+        if not self.demo:
+            button(
+                self.sourcebar,
+                "↻",
+                self.refresh,
+                t(
+                    "Обновить список и вернуться в демо",
+                    "Refresh inputs and return to demo",
+                ),
+            )
+            button(self.sourcebar, t("Файл…", "File…"), self.file)
+        button(
+            self.sourcebar, "⛶  F11", self.fullscreen, t("На весь экран", "Full screen")
+        )
+        self.view = Preview()
+        self.view.mouseDoubleClickEvent = lambda e: self.fullscreen()
+        main.addWidget(self.view, 1)
+        info = row(main)
+        self.status = label(info, "")
+        info.addStretch()
+        self.stats = label(info, "", "stat")
+        self.deck = box(None, True, 8)
+        main.addLayout(self.deck)
+        line = row(self.deck)
+        label(line, t("ЭФФЕКТЫ", "EFFECTS"), "caption")
+        self.countdown = label(line, "")
+        line.addStretch()
+        button(
+            line, t("Сброс   0", "Reset   0"), lambda: self.engine.toggle(0)
+        ).setFixedHeight(34)
+        tiles = row(self.deck, 6)
+        self.buttons = {}
+        names = [
+            t("Лазер", "Laser"),
+            t("Гроза", "Storm"),
+            t("Огонь", "Burst"),
+            t("Слоу-мо", "Slow"),
+            t("Призма", "Prism"),
+            t("Шоу", "Show"),
+        ]
+        for i, (key, name) in enumerate(zip((1, 2, 3, 4, 6, 5), names)):
+            b = button(
+                tiles,
+                f"{key}  {name}",
+                lambda checked=False, k=key: self.engine.toggle(k),
+                toggle=True,
+            )
+            b.setObjectName("tile")
+            b.setIcon(symbol(i))
+            b.setIconSize(QSize(22, 22))
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            b.setFixedHeight(60)
+            self.buttons[key] = b
+        scroll = QScrollArea()
+        scroll.setFixedWidth(288)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        content.addWidget(scroll)
+        panel = QFrame()
+        panel.setObjectName("card")
+        scroll.setWidget(panel)
+        side = box(panel, True, 10, 18)
+        label(side, t("Настройка лучей", "Beam controls"), "title")
+        self.stylebox = combo(
+            side,
+            t(["Классика", "Спираль", "Сияние глаз"], ["Classic", "Helix", "Eye glow"]),
+            lambda i: self.engine.configure(style=i),
+        )
+        self.stylebox.setCurrentIndex(cfg.style)
+        self.angles = [None, math.pi, 0.5 * math.pi, 0, -0.5 * math.pi]
+        aim = combo(
+            side,
+            t(
+                ["По лицу", "Влево", "Вниз", "Вправо", "Вверх"],
+                ["Follow face", "Left", "Down", "Right", "Up"],
+            ),
+            lambda i: self.engine.configure(angle=self.angles[i]),
+        )
+        aim.setCurrentIndex(self.angles.index(cfg.angle))
+        self.palette = {}
+        paints = row(side, 6)
+        for color in ("#b568ff", "#38d8ff", "#45edac", "#ffbd54", "#ff4567", "#ff86c4"):
+            b = button(paints, "", lambda checked=False, c=color: self.color(c), color)
+            self.palette[color] = b
+            b.setFixedSize(28, 28)
+        button(
+            paints, "+", self.custom, t("Другой цвет", "Custom color")
+        ).setFixedWidth(36)
+        self.color(QColor(*cfg.color[::-1]).name())
+        self.rule(side)
+        strength = row(side)
+        label(strength, t("Сила эффектов", "Effect intensity"))
+        strength.addStretch()
+        self.percent = label(strength, "", "stat")
+        slider = QSlider(Qt.Horizontal)
+        slider.setRange(0, 100)
+        slider.valueChanged.connect(self.intensity)
+        slider.setValue(round(cfg.strength * 100))
+        self.intensity(slider.value())
+        side.addWidget(slider)
+        self.check(side, t("Приглушить вспышки", "Reduce flashes"), "calm")
+        self.rule(side)
+        label(side, t("Изображение", "Picture"), "title")
+        look = combo(
+            side,
+            t(
+                ["Естественные цвета", "Контраст", "Чёрно-белый", "Холодный тон"],
+                ["Natural", "Punch", "Monochrome", "Cool"],
+            ),
+            lambda i: self.engine.configure(look=i),
+        )
+        look.setCurrentIndex(cfg.look)
+        self.check(side, t("Зеркало", "Mirror"), "mirror")
+        label(side, t("РАЗМЕР ВЫХОДА", "OUTPUT SIZE"), "caption")
+        heights = (0, 720, 1080, 2160)
+        size = combo(
+            side,
+            [t("Как у источника", "Source size"), "720p", "1080p", "2160p"],
+            lambda i: self.engine.configure(height=heights[i]),
+        )
+        size.setCurrentIndex(heights.index(cfg.height))
+        label(
+            side, t("Пропорции кадра сохраняются.", "Aspect ratio is preserved.")
+        ).setWordWrap(True)
+        side.addStretch()
+        self.fit_tiles()
+        self.last = None
+        self.paint_frame()
 
-    def close(self):
-        self.broadcast = False
-        self.running = False
-        self.r.destroy()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "buttons"):
+            self.fit_tiles()
 
-    def screen(self, e=None):
-        self.full = not self.full
-        self.r.attributes("-fullscreen", self.full)
-        if self.full:
-            self.top.pack_forget()
-            self.bottom.pack_forget()
-        else:
-            self.top.pack(before=self.view, fill="x", padx=18, pady=14)
-            self.bottom.pack(
-                before=self.view, side="bottom", fill="x", padx=18, pady=15
+    def fit_tiles(self):
+        for i, k in enumerate((1, 2, 3, 4, 6, 5)):
+            self.buttons[k].setIcon(QIcon() if self.width() < 1010 else symbol(i))
+
+    def rule(self, layout):
+        line = QFrame()
+        line.setObjectName("rule")
+        line.setFixedHeight(1)
+        layout.addWidget(line)
+
+    def check(self, layout, text, field):
+        check = QCheckBox(text)
+        check.setChecked(getattr(self.engine.settings, field))
+        check.toggled.connect(lambda v: self.engine.configure(**{field: v}))
+        layout.addWidget(check)
+
+    def color(self, value):
+        self.engine.configure(color=QColor(value).getRgb()[:3][::-1])
+        for c, b in self.palette.items():
+            b.setStyleSheet(
+                f"background:{c};border-radius:14px;padding:0;min-height:0;border:2px solid {'white' if c == value else c};"
             )
 
-    def flip(self):
-        self.mirror = not self.mirror
+    def custom(self):
+        chosen = QColorDialog.getColor(QColor(*self.engine.settings.color[::-1]), self)
+        if chosen.isValid():
+            self.color(chosen.name())
 
-    def direction(self, e):
-        self.angle = [None, 2.7, math.pi / 2, 0.44, -math.pi / 2][self.aim.current()]
-        self.r.focus_set()
+    def intensity(self, value):
+        self.percent.setText(f"{value}%")
+        self.engine.configure(strength=value / 100)
+
+    def locale_swap(self):
+        self.language = self.tr2("en", "ru")
+        self.prefs.setValue("language", self.language)
+        old = self.body
+        self.root.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        self.build()
+
+    def populate(self):
+        self.inputs.blockSignals(True)
+        self.inputs.clear()
+        for src in self.sources:
+            self.inputs.addItem(
+                src.name or self.tr2("Демо  ·  без камеры", "Demo  ·  no camera")
+            )
+        self.inputs.setCurrentIndex(self.sources.index(self.engine.source))
+        self.inputs.blockSignals(False)
 
     def refresh(self):
-        if self.demo_only:
-            return
-        self.broadcast = False
-        self.devices = [Source("Демо · без камеры"), *cameras()]
-        self.cam["values"] = [d.name for d in self.devices]
-        self.cam.current(0)
-        self.choose()
+        self.engine.select(Source())
+        self.sources = [Source()]
+        try:
+            self.sources.extend(cameras())
+        except (OSError, RuntimeError, ValueError) as err:
+            print(err)
+        self.populate()
+        self.view.clear()
+        self.stats.clear()
 
-    def open_clip(self):
-        path = filedialog.askopenfilename(
-            filetypes=[("Видео", "*.mp4 *.avi *.mov *.mkv *.webm")]
+    def select(self, i):
+        if i >= 0:
+            self.engine.select(self.sources[i])
+            self.view.clear()
+            self.stats.clear()
+            self.setFocus()
+
+    def file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self.tr2("Открыть видео", "Open video"),
+            "",
+            "Video (*.mp4 *.mkv *.webm *.avi *.mov)",
         )
         if path:
-            self.devices.append(Source(Path(path).name, Path(path)))
-            self.cam["values"] = [d.name for d in self.devices]
-            self.cam.current(len(self.devices) - 1)
-            self.choose()
-
-    def choose(self, e=None):
-        self.broadcast = False
-        self.source = self.devices[self.cam.current()]
-        self.r.focus_set()
-
-    def toggle(self, e=None):
-        self.switch(0)
-        return "break"
-
-    def switch(self, i):
-        now = time.monotonic()
-        old = self.scene
-        self.scene = None
-        if i >= 4:
-            self.starts = (None,) * 4
-            if i == 4 and old is None:
-                self.scene = now
-                self.color = (255, 109, 203)
-                self.aim.current(0)
-                self.direction(None)
-        else:
-            times = list(self.starts)
-            times[i] = now if times[i] is None or i == 2 else None
-            self.starts = tuple(times)
-        self.update_modes()
-
-    def update_modes(self):
-        now = time.monotonic()
-        s = self.scene
-        if s is not None:
-            t = now - s
-            if t >= 17:
-                self.scene = None
-                self.starts = (None,) * 4
+            src = Source(Path(path).name, Path(path))
+            if src not in self.sources:
+                self.sources.append(src)
+                self.populate()
+            if self.engine.source == src:
+                self.select(self.sources.index(src))
             else:
-                self.starts = (
-                    s,
-                    s + 3 if 3 <= t < 7 else s + 14 if t >= 14 else None,
-                    s + 7 if 7 <= t < 9.5 else None,
-                    s + 8 if 8 <= t < 11 else None,
-                )
+                self.inputs.setCurrentIndex(self.sources.index(src))
+
+    def fullscreen(self):
+        if self.full:
+            self.root.removeWidget(self.view)
+            self.preview_layout.insertWidget(1, self.view, 1)
+            self.body.show()
+            if self.was_max:
+                self.showMaximized()
+            else:
+                self.showNormal()
         else:
-            self.starts = tuple(
-                x if x is None or now - x < limit else None
-                for x, limit in zip(self.starts, [math.inf, math.inf, 2.5, 3])
+            self.was_max = self.isMaximized()
+            self.preview_layout = self.main_layout
+            self.root.addWidget(self.view)
+            self.body.hide()
+            self.showFullScreen()
+        self.full = not self.full
+
+    def paint_frame(self):
+        t = self.tr2
+        packet, status, live, error = self.engine.poll()
+        if packet is not None:
+            frame, stats = packet
+            self.view.put(frame)
+            self.stats.setText(stats)
+        mix = self.engine.settings.mix.at(time.monotonic())
+        key = (status, live, error, self.engine.broadcast, mix)
+        if key != self.last:
+            self.last = key
+            self.status.setText(
+                {
+                    "demo": t("Демо · камера не используется", "Demo · camera off"),
+                    "loading": t("Подключение…", "Connecting…"),
+                    "face": t("Лицо в кадре", "Face tracked"),
+                    "search": t("Ищу лицо…", "Looking for a face…"),
+                    "error": t("Нет видео", "No video"),
+                }[status]
             )
-        for i, b in enumerate(self.buttons):
-            active = (
-                i < 4
-                and self.starts[i] is not None
-                or i == 4
-                and self.scene is not None
-            )
-            b.configure(bg="#7744d9" if active else "#292b3b")
-
-    def set_quality(self, event):
-        self.quality = (0, 1080, 2160)[self.mode.current()]
-        self.r.focus_set()
-
-    def toggle_cast(self):
-        self.failed = False
-        self.broadcast = not self.broadcast
-
-    def disconnect(self):
-        if self.output is not None:
-            self.output.close()
-            self.output = None
-
-    def publish(self, f):
-        if not self.broadcast:
-            self.disconnect()
-            return
-        try:
-            if (
-                self.output is not None
-                and (self.output.height, self.output.width) != f.shape[:2]
-            ):
-                self.disconnect()
-            if self.output is None:
-                import pyvirtualcam as vc
-
-                h, w = f.shape[:2]
-                self.output = vc.Camera(
-                    width=w,
-                    height=h,
-                    fps=self.fps,
-                    fmt=vc.PixelFormat.BGR,
-                    backend="obs",
+            if status == "error":
+                self.stats.clear()
+                self.view.setText(
+                    t(
+                        "Нет видео. Проверь источник и выбери его снова.",
+                        "No video. Check your source and select it again.",
+                    )
                 )
-            self.output.send(np.ascontiguousarray(f))
-        except (
-            RuntimeError,
-            ValueError,
-            OSError,
-            ImportError,
-            TypeError,
-            cv.error,
-        ) as err:
-            print(err)
-            self.failed = True
-            self.broadcast = False
-            self.disconnect()
-
-    def tick(self):
-        live = self.output is not None
-        self.cast.configure(
-            text="Ошибка OBS · Повтор"
-            if self.failed
-            else "Камера OBS · Выключить"
-            if live
-            else "Камера OBS · Ждём кадр"
-            if self.broadcast
-            else "Камера OBS · Включить",
-            bg="#14684f" if live else "#a72845" if self.failed else "#5356cd",
+            self.cast.setEnabled(status not in ("loading", "error"))
+            self.cast.setChecked(live)
+            self.cast.setText(
+                t("Остановить вывод", "Stop output")
+                if self.engine.broadcast
+                else t("Повторить вывод", "Retry output")
+                if error
+                else t("Виртуальная камера", "Virtual camera")
+            )
+            self.indicator.setText(
+                t("ОШИБКА OBS · F1", "OBS ERROR · F1")
+                if error
+                else "●  OBS LIVE"
+                if live
+                else t("ПРОСМОТР", "PREVIEW")
+            )
+            self.indicator.setStyleSheet(
+                "color:" + ("#fb9f91" if error else "#57e7bd" if live else "#9da1b7")
+            )
+            for k, start in enumerate((*mix.starts, mix.scene, mix.prism), 1):
+                self.buttons[k].setChecked(start is not None)
+        self.countdown.setText(
+            ""
+            if mix.scene is None
+            else f"{math.ceil(17 + mix.scene - time.monotonic())} s"
         )
-        self.update_modes()
-        self.r.after(60, self.tick)
 
-    def worker(self):
-        while self.running:
-            src = self.source
-            if src is None:
-                time.sleep(0.2)
-                continue
-            cap = None
-            try:
-                cap = src.open()
-                self.fps = rate(cap)
-                last = time.monotonic()
-                count = 0
-                measured = 0
-                prev = None
-                shape = None
-                tracker = Tracker()
-                while self.running and self.source == src:
-                    ok, f = cap.read()
-                    if not ok:
-                        self.offer((None, "Нет видео · проверьте камеру"))
-                        break
-                    if self.source != src or not self.running:
-                        break
-                    if self.mirror and src.device is not None:
-                        f = cv.flip(f, 1)
-                    h, w = f.shape[:2]
-                    if shape != (h, w):
-                        self.fx.buffer.clear()
-                        shape = (h, w)
-                    prev = cap.points if src.device is None else tracker.detect(f)
-                    msg = "●  Глаза найдены" if prev is not None else "Лицо не видно"
-                    if src.device is None:
-                        msg = "Демо · без камеры"
-                    quality = self.quality
-                    if quality:
-                        f = grade(f)
-                    f = self.fx.render(
-                        f, prev, time.monotonic(), self.starts, self.angle, self.color
-                    )
-                    f = scale(f, quality)
-                    self.publish(f)
-                    count += 1
-                    now = time.monotonic()
-                    if now - last >= 1:
-                        measured = round(count / (now - last))
-                        count = 0
-                        last = now
-                    msg = (
-                        msg,
-                        f"{w}×{h}  →  {f.shape[1]}×{f.shape[0]}    ·    {measured} кадр/с",
-                    )
-                    self.offer((f, msg))
-            except (
-                RuntimeError,
-                ValueError,
-                OSError,
-                ImportError,
-                TypeError,
-                cv.error,
-            ) as err:
-                self.offer((None, "Ошибка обработки · см. консоль"))
-                print(err)
-            finally:
-                self.broadcast = False
-                self.fx.buffer.clear()
-                if cap is not None:
-                    cap.release()
-                self.disconnect()
-            time.sleep(0.65)
+    def help(self):
+        QMessageBox.information(
+            self,
+            "Laser Eyes",
+            self.tr2(
+                "Выбери камеру или файл слева вверху. 1 или пробел — лучи, 2 — гроза, 3 — огонь, 4 — замедление, 5 — шоу, 6 — призма. 0 отключает эффекты. Возможны яркие вспышки.\n\nДля видеозвонков установи OBS Studio. Нажми «Виртуальная камера» здесь и выбери OBS Virtual Camera в приложении для звонков. Если вывод занят, останови его в OBS Studio. При смене источника вывод выключается.",
+                "Select a camera or file at the top left. 1 or Space toggles lasers, 2 storm, 3 burst, 4 slow motion, 5 show, 6 prism. 0 clears effects. Effects include bright flashes.\n\nFor calls, install OBS Studio. Click Virtual camera here and choose OBS Virtual Camera in the calling app. Stop any competing output in OBS Studio. Changing the input stops output.",
+            ),
+        )
 
-    def offer(self, packet):
-        # Drop stale frames when Tk is slower than capture.
-        try:
-            self.frames.get_nowait()
-        except Empty:
-            pass
-        self.frames.put(packet)
-
-    def show(self):
-        try:
-            packet = self.frames.get_nowait()
-        except Empty:
-            packet = None
-        if packet:
-            f, msg = packet
-            if isinstance(msg, tuple):
-                msg, info = msg
-                self.info.configure(text=info)
-            self.status.configure(text=msg)
-            if f is not None:
-                h, w = f.shape[:2]
-                ratio = min(self.view.winfo_width() / w, self.view.winfo_height() / h)
-                img = cv.resize(f, (max(1, int(w * ratio)), max(1, int(h * ratio))))
-                self.photo = ImageTk.PhotoImage(
-                    Image.fromarray(cv.cvtColor(img, cv.COLOR_BGR2RGB))
-                )
-                self.view.configure(image=self.photo)
-            else:
-                self.view.configure(image="")
-                self.info.configure(text="")
-        self.r.after(15, self.show)
+    def closeEvent(self, event):
+        cfg = self.engine.settings
+        for field in ("calm", "mirror", "look", "style"):
+            self.prefs.setValue(field, getattr(cfg, field))
+        self.prefs.setValue("color", QColor(*cfg.color[::-1]).name())
+        self.prefs.setValue("strength", round(cfg.strength * 100))
+        self.timer.stop()
+        self.engine.stop()
+        self.engine.join(timeout=1)
+        event.accept()
 
 
 def main():
-    if not (base / "face.onnx").is_file():
-        raise SystemExit("Missing face.onnx. Extract the entire project folder.")
-    root = tk.Tk()
-    App(root)
-    root.mainloop()
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    window = Window("--demo" in sys.argv)
+    window.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

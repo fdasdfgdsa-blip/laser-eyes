@@ -203,7 +203,7 @@ class Effects:
                 continue
             velocity = 0.54 + 0.075 * (j % 11)
 
-            def position(u):
+            def position(u, velocity=velocity, a=a):
                 radius = velocity * (1 - math.exp(-u * 2))
                 return round(w * (0.5 + 0.64 * math.cos(a) * radius)), round(
                     h * (0.5 + 0.85 * math.sin(a) * radius + 0.29 * u * u)
@@ -260,7 +260,7 @@ class Effects:
         original = f.copy() if blend < 1 else None
         if prism is not None:
             # Oscillating RGB split, compressed at the edges rather than wrapping.
-            h, w = f.shape[:2]
+            _h, w = f.shape[:2]
             age = max(0, now - prism)
             offset = max(1, int(w * (0.007 + 0.004 * math.sin(age * 3))))
             blue, green, red = cv.split(f)
