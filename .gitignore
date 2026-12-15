@@ -13,3 +13,9 @@ __pycache__/
 *.png
 *.zip
 !docs/demo.png
+*.webm
+*.mov
+*.mkv
+*.ini
+dist/
+build/
