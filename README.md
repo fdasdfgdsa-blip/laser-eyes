@@ -52,3 +52,7 @@ Shortcuts work while the window has focus. Face tracking follows the largest det
 **Privacy.** Camera frames and face landmarks are processed locally. The app does not record video or audio. Slow motion stores a short frame buffer in memory. Visual preferences are saved locally. Camera selection, file paths and output state are not stored in the app preferences. Other applications can receive frames while virtual output is active.
 
 [Installation help](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [Model and dependencies](docs/development.md#third-party-components)
+
+## License
+
+The original Laser Eyes code and documentation are available under the [MIT License](LICENSE). The [YuNet model notice](LICENSE-YuNet.txt) and each dependency’s own license apply separately. The source archive includes the model, not the installed Python packages.
