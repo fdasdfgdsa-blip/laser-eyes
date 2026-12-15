@@ -3,3 +3,5 @@ opencv-python==5.0.0.93
 PySide6-Essentials==6.12.1
 cv2-enumerate-cameras==1.4.0
 pyvirtualcam==0.15.0
+cryptography==51.0.1
+qrcode==8.2

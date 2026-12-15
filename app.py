@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 
+import qrcode
 from PySide6.QtCore import QLocale, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from phone import APK, Phone, addresses
 from sources import Source, cameras
 from studio import Studio
 
@@ -217,6 +220,7 @@ class Preview(QLabel):
 class Window(QWidget):
     def __init__(self, demo=False, language=None):
         super().__init__()
+        self.phone = None
         self.demo = demo
         self.prefs = QSettings("LaserEyes", "Studio")
         self.language = language or self.prefs.value(
@@ -247,6 +251,8 @@ class Window(QWidget):
         self.timer.timeout.connect(self.paint_frame)
         self.timer.start(16)
         self.engine.start()
+        if not demo and "--phone" in sys.argv:
+            QTimer.singleShot(100, self.connect_phone)
 
     def restore_preferences(self):
         for field, count in (("look", 4), ("style", 3)):
@@ -310,6 +316,7 @@ class Window(QWidget):
                     "Refresh inputs and return to demo",
                 ),
             )
+            button(self.sourcebar, "Android", self.connect_phone)
             button(self.sourcebar, t("Файл…", "File…"), self.file)
         button(
             self.sourcebar, "⛶  F11", self.fullscreen, t("На весь экран", "Full screen")
@@ -432,6 +439,8 @@ class Window(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self.phone and self.engine.state == "waiting":
+            QTimer.singleShot(50, self.show_pair)
         if hasattr(self, "buttons"):
             self.fit_tiles()
 
@@ -486,7 +495,70 @@ class Window(QWidget):
         self.inputs.setCurrentIndex(self.sources.index(self.engine.source))
         self.inputs.blockSignals(False)
 
+    def connect_phone(self):
+        try:
+            ips = addresses()
+            if not ips or not APK.exists():
+                raise RuntimeError(
+                    self.tr2(
+                        "Проверь сеть и наличие android/LensLink.apk",
+                        "Check LAN connection and android/LensLink.apk",
+                    )
+                )
+            ip = ips[0]
+            if len(ips) > 1 and ("--phone" not in sys.argv or self.phone):
+                ip, ok = QInputDialog.getItem(
+                    self, "Lens Link", "IP компьютера / PC address", ips, 0, False
+                )
+                if not ok:
+                    return
+            link = Phone(ip)
+        except (OSError, RuntimeError) as err:
+            QMessageBox.warning(self, "Lens Link", str(err))
+            return
+        self.close_phone()
+        self.phone = link
+        self.sources.append(Source("Lens Link · " + ip, link))
+        self.engine.select(self.sources[-1])
+        self.populate()
+        self.view.clear()
+        self.stats.clear()
+        self.last = None
+
+    def close_phone(self):
+        if self.phone:
+            self.phone.release()
+            self.phone = None
+            self.sources = [s for s in self.sources if not isinstance(s.device, Phone)]
+
+    def show_pair(self):
+        if not self.phone or self.engine.state != "waiting":
+            return
+        import cv2 as cv
+        import numpy as np
+
+        for mask in (None, *range(8)):
+            code = qrcode.QRCode(border=4, mask_pattern=mask)
+            code.add_data(self.phone.url, optimize=0)
+            matrix = code.get_matrix()
+            n = len(matrix)
+            size = max(
+                n * 3,
+                min(self.view.width() - 12, self.view.height() - 12, n * 7) // n * n,
+            )
+            bitmap = cv.resize(
+                np.where(matrix, 0, 255).astype(np.uint8),
+                (size, size),
+                interpolation=cv.INTER_NEAREST,
+            )
+            if cv.QRCodeDetector().detectAndDecode(bitmap)[0] == self.phone.url:
+                break
+        image = QImage(bitmap.data, size, size, size, QImage.Format_Grayscale8)
+        self.view.setPixmap(QPixmap.fromImage(image))
+        self.stats.setText("Lens Link   /   " + self.phone.key.hex()[:6])
+
     def refresh(self):
+        self.close_phone()
         self.engine.select(Source())
         self.sources = [Source()]
         try:
@@ -499,7 +571,11 @@ class Window(QWidget):
 
     def select(self, i):
         if i >= 0:
-            self.engine.select(self.sources[i])
+            src = self.sources[i]
+            self.engine.select(src)
+            if self.phone and src.device is not self.phone:
+                self.close_phone()
+                self.populate()
             self.view.clear()
             self.stats.clear()
             self.setFocus()
@@ -551,6 +627,11 @@ class Window(QWidget):
             self.last = key
             self.status.setText(
                 {
+                    "waiting": t(
+                        "Сканируй QR · только домашний Wi-Fi",
+                        "Scan QR · trusted Wi-Fi only",
+                    ),
+                    "phone": t("Телефон подключён", "Phone connected"),
                     "demo": t("Демо · камера не используется", "Demo · camera off"),
                     "loading": t("Подключение…", "Connecting…"),
                     "face": t("Лицо в кадре", "Face tracked"),
@@ -558,6 +639,8 @@ class Window(QWidget):
                     "error": t("Нет видео", "No video"),
                 }[status]
             )
+            if status == "waiting":
+                self.show_pair()
             if status == "error":
                 self.stats.clear()
                 self.view.setText(
@@ -566,7 +649,7 @@ class Window(QWidget):
                         "No video. Check your source and select it again.",
                     )
                 )
-            self.cast.setEnabled(status not in ("loading", "error"))
+            self.cast.setEnabled(status not in ("loading", "error", "waiting"))
             self.cast.setChecked(live)
             self.cast.setText(
                 t("Остановить вывод", "Stop output")
@@ -611,6 +694,7 @@ class Window(QWidget):
         self.prefs.setValue("strength", round(cfg.strength * 100))
         self.timer.stop()
         self.engine.stop()
+        self.close_phone()
         self.engine.join(timeout=1)
         event.accept()
 

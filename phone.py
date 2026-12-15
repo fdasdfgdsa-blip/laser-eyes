@@ -1,0 +1,189 @@
+"""On-demand LAN receiver for the Android Lens Link companion."""
+
+import ipaddress
+import secrets
+import socket
+import socketserver
+import struct
+import threading
+import time
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+APK = Path(__file__).parent / "android" / "LensLink.apk"
+
+
+def addresses():
+    ranges = [
+        ipaddress.ip_network(v)
+        for v in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")
+    ]
+    ips = socket.gethostbyname_ex(socket.gethostname())[2]
+    return [ip for net in ranges for ip in ips if ipaddress.ip_address(ip) in net]
+
+
+PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lens Link</title>
+<style>body{background:#10111a;color:#eee;font:18px/1.5 system-ui;margin:9vw auto;padding:24px;max-width:460px}small{color:#70edce;letter-spacing:3px}a{display:block;color:white;text-align:center;border-radius:16px;background:#303044;text-decoration:none;padding:17px;font-weight:bold}#pair{color:#10111a;background:#b9a2ff}p{color:#c3c0d0}</style>
+<small>LASER EYES / ANDROID</small><h1>Lens Link</h1>
+<p>1. Закрой iVCam на телефоне. Установи приложение один раз и вернись на эту страницу.</p>
+<a href="APKPATH">Скачать Lens Link · APK</a>
+<p>2. Открой приложение кнопкой ниже. Сверь код на обоих экранах, нажми «Начать» и разреши камеру.</p>
+<a id="pair">Подключить к ПК</a>
+<p>Держи телефон горизонтально. Для остановки нажми «Стоп». Не пересылай эту ссылку.</p>
+<script>
+const key=location.hash.slice(1);
+if(/^[a-f0-9]{64}$/.test(key)){
+document.querySelector('#pair').href='lenslink://pair?ip='+location.hostname+'&port='+location.port+'&key='+key;
+}else document.querySelector('#pair').textContent='Отсканируй QR заново';
+</script></html>"""
+
+
+class Handler(socketserver.StreamRequestHandler):
+    timeout = 6
+
+    def handle(self):
+        link = self.server.link
+        try:
+            first = self.rfile.read(4)
+            if first == b"GET ":
+                self.page(link)
+                return
+            while len(first) == 4 and not link.closed.is_set():
+                size = struct.unpack(">I", first)[0]
+                if not 20 < size <= 2_000_000:
+                    return
+                nonce = self.rfile.read(12)
+                if len(nonce) != 12:
+                    return
+                payload = link.cipher.decrypt(nonce, self.rfile.read(size), None)
+                if payload[0] > 3 or payload[1:3] != b"\xff\xd8":
+                    return
+                frame = cv.imdecode(
+                    np.frombuffer(payload[1:], np.uint8),
+                    cv.IMREAD_COLOR | cv.IMREAD_IGNORE_ORIENTATION,
+                )
+                if frame is None or max(frame.shape[:2]) > 1920:
+                    return
+                if payload[0]:
+                    frame = cv.rotate(
+                        frame,
+                        (
+                            None,
+                            cv.ROTATE_90_CLOCKWISE,
+                            cv.ROTATE_180,
+                            cv.ROTATE_90_COUNTERCLOCKWISE,
+                        )[payload[0]],
+                    )
+                with link.lock:
+                    if link.sender is not None and link.sender is not self:
+                        return
+                    seq = int.from_bytes(nonce[8:], "big")
+                    if seq <= link.recent.get(nonce[:8], 0):
+                        return
+                    if len(link.recent) > 512:
+                        return
+                    link.recent[nonce[:8]] = seq
+                    link.sender = self
+                    link.frame = frame
+                    link.last = time.monotonic()
+                    link.event.set()
+                self.wfile.write(b"\x01")
+                first = self.rfile.read(4)
+        except (OSError, ValueError, InvalidTag, cv.error, IndexError):
+            return
+        finally:
+            with link.lock:
+                if link.sender is self:
+                    link.sender = None
+
+    def page(self, link):
+        path = self.rfile.readline(512).split(b" ")[0]
+        if time.monotonic() - link.created > 900:
+            return
+        if path == link.path.encode():
+            body = PAGE.replace("APKPATH", link.path + "/LensLink.apk").encode()
+            kind = "text/html; charset=utf-8"
+        elif path == (link.path + "/LensLink.apk").encode() and APK.exists():
+            body = APK.read_bytes()
+            kind = "application/vnd.android.package-archive"
+        else:
+            return
+        for _ in range(64):
+            if self.rfile.readline(4096) in (b"\r\n", b""):
+                break
+        self.wfile.write(
+            (
+                f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+            ).encode()
+            + body
+        )
+
+
+class Server(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, address)
+
+    def process_request_thread(self, *args):
+        try:
+            super().process_request_thread(*args)
+        finally:
+            self.slots.release()
+
+
+class Phone:
+    def __init__(self, ip):
+        self.created = time.monotonic()
+        self.lock = threading.Lock()
+        self.event = threading.Event()
+        self.closed = threading.Event()
+        self.last = 0
+        self.frame = self.sender = None
+        self.recent = {}
+        self.key = secrets.token_bytes(32)
+        self.cipher = AESGCM(self.key)
+        self.path = "/" + secrets.token_urlsafe(18)
+        self.server = Server((ip, 0), Handler)
+        self.server.slots = threading.BoundedSemaphore(6)
+        self.server.link = self
+        self.url = (
+            f"http://{ip}:{self.server.server_address[1]}{self.path}#{self.key.hex()}"
+        )
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.1,), daemon=True
+        ).start()
+
+    def get(self, prop):
+        return 30
+
+    def read(self):
+        self.event.wait(0.1)
+        with self.lock:
+            self.event.clear()
+            f, self.frame = self.frame, None
+        return True, f
+
+    def release(self):
+        if self.closed.is_set():
+            return
+        self.closed.set()
+        self.event.set()
+        self.server.shutdown()
+        self.server.server_close()
+        with self.lock:
+            if self.sender:
+                try:
+                    self.sender.request.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            self.frame = None

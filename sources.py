@@ -9,14 +9,17 @@ import numpy as np
 from cv2_enumerate_cameras import enumerate_cameras
 
 from demo import Demo
+from phone import Phone
 
 
 @dataclass(frozen=True)
 class Source:
     name: str = ""
-    device: int | Path | None = None
+    device: int | Path | Phone | None = None
 
     def open(self):
+        if isinstance(self.device, Phone):
+            return self.device
         if self.device is None:
             return Demo()
         if isinstance(self.device, Path):

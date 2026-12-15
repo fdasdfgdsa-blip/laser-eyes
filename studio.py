@@ -8,6 +8,7 @@ import cv2 as cv
 import numpy as np
 
 from effects import Effects
+from phone import Phone
 from quality import colorize, resize
 from sources import Source, Tracker, rate
 from timeline import Mix
@@ -162,6 +163,18 @@ class Studio(threading.Thread):
             ok, f = cap.read()
             if not ok:
                 raise RuntimeError("Cannot read video source")
+            if f is None and isinstance(cap, Phone):
+                if time.monotonic() - cap.last > 1.25:
+                    with self.lock:
+                        if self.generation != gen:
+                            break
+                        if self.state != "waiting":
+                            self.output.close()
+                            self.broadcast = self.live = False
+                            self.state = "waiting"
+                            self.frame = None
+                            fx.buffer.clear()
+                continue
             cfg = self.settings
             h, w = f.shape[:2]
             key = (w, h, cfg.mirror, cfg.look)
@@ -175,7 +188,11 @@ class Studio(threading.Thread):
                 if demo:
                     pts[:, 0] = w - 1 - pts[:, 0]
                     pts = pts[[1, 0, 2, 4, 3]]
-            if not demo:
+            tracking = (
+                not isinstance(cap, Phone)
+                or cfg.mix.at(time.monotonic()).starts[0] is not None
+            )
+            if not demo and tracking:
                 pts = tracker.detect(f)
             now = time.monotonic()
             mix = cfg.mix.at(now)
@@ -201,6 +218,12 @@ class Studio(threading.Thread):
                 gen,
                 frame,
                 fps,
-                "demo" if demo else "face" if pts is not None else "search",
+                "phone"
+                if not tracking
+                else "demo"
+                if demo
+                else "face"
+                if pts is not None
+                else "search",
                 stats,
             )
