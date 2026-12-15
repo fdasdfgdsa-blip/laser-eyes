@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+.env*
+.ruff_cache/
+.pytest_cache/
+.vscode/
+.idea/
+*.mp4
+*.avi
+*.jpg
+*.png
+*.zip
+!docs/demo.png
