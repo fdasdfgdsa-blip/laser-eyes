@@ -31,3 +31,38 @@ def scale(frame, height):
     return cv.resize(
         frame, (round(w * height / h / 2) * 2, height), interpolation=cv.INTER_CUBIC
     )
+
+
+"""Output geometry. Fit inside a landscape or portrait box without cropping."""
+
+
+def output_size(width, height, target):
+    if not target:
+        return width, height
+    ratio = min(target / min(width, height), (target * 16 / 9) / max(width, height))
+    return tuple(max(2, round(value * ratio / 2) * 2) for value in (width, height))
+
+
+def resize(frame, target):
+    h, w = frame.shape[:2]
+    size = output_size(w, h, target)
+    if size == (w, h):
+        return frame
+    return cv.resize(
+        frame, size, interpolation=cv.INTER_AREA if size[1] < h else cv.INTER_CUBIC
+    )
+
+
+def colorize(frame, look):
+    if look == 1:
+        return grade(frame)
+    if look == 2:
+        return cv.cvtColor(cv.cvtColor(frame, cv.COLOR_BGR2GRAY), cv.COLOR_GRAY2BGR)
+    if look == 3:
+        return cv.transform(
+            frame,
+            np.array(
+                [[1.1, 0.04, 0, 4], [0, 0.99, 0, 0], [0.01, 0, 1.05, 3]], np.float32
+            ),
+        )
+    return frame
