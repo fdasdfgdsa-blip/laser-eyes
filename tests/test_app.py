@@ -2,13 +2,13 @@ import hashlib
 import unittest
 from unittest.mock import Mock, patch
 
-import cv2 as cv
 import numpy as np
 
-from app import App, base, detect
+from app import App, base
 from demo import Demo
 from effects import Effects
 from quality import grade, scale
+from sources import Tracker
 
 
 class Tests(unittest.TestCase):
@@ -22,8 +22,8 @@ class Tests(unittest.TestCase):
             hashlib.sha256(path.read_bytes()).hexdigest(),
             "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
         )
-        detector = cv.FaceDetectorYN.create(str(path), "", (320, 256), 0.65)
-        self.assertIsNone(detect(self.f, detector, (320, 256), None))
+        detector = Tracker()
+        self.assertIsNone(detector.detect(self.f))
 
     def test_modes(self):
         self.assertEqual(grade(self.f).dtype, np.uint8)

@@ -7,39 +7,24 @@ import time
 import tkinter as tk
 from pathlib import Path
 from queue import Empty, SimpleQueue
-from tkinter import ttk
-from types import SimpleNamespace
+from tkinter import filedialog, ttk
 
 import cv2 as cv
 import numpy as np
-from cv2_enumerate_cameras import enumerate_cameras
 from PIL import Image, ImageTk
 
-from demo import Demo
 from effects import Effects
 from quality import grade, scale
+from sources import Source, Tracker, cameras, rate
 
 base = Path(__file__).resolve().parent
 cv.setNumThreads(3)
 
 
-def detect(frame, detector, dims, prev):
-    """Return smoothed eye, nose and mouth landmarks for the largest face."""
-    h, w = frame.shape[:2]
-    faces = detector.detect(cv.resize(frame, dims))[1]
-    if faces is None:
-        return None
-    face = max(faces, key=lambda v: v[2] * v[3])
-    pts = face[4:14].reshape(5, 2) * np.array([w / dims[0], h / dims[1]])
-    if prev is not None and np.linalg.norm(pts - prev) < w * 0.028:
-        pts = 0.55 * pts + 0.45 * prev
-    return pts
-
-
 class App:
     def __init__(self, r):
         self.r = r
-        r.title("Laser Eyes HD   /   iVCam")
+        r.title("Laser Eyes")
         r.geometry("1024x780")
         r.minsize(890, 480)
         bg = "#11121a"
@@ -111,7 +96,7 @@ class App:
             b.pack(side="left", expand=True, fill="x", padx=3)
             self.buttons.append(b)
             r.bind(str((i + 1) % 6), lambda e, j=i: self.switch(j))
-        self.cast = btn(self.top, "Discord · Включить", self.toggle_cast)
+        self.cast = btn(self.top, "Камера OBS · Включить", self.toggle_cast)
         self.cast.pack(side="left", padx=10)
         self.quality = 1080
         self.fps = 24
@@ -159,8 +144,10 @@ class App:
         self.view.bind("<Double-Button-1>", self.screen)
         r.protocol("WM_DELETE_WINDOW", self.close)
         self.demo_only = "--demo" in sys.argv
+        if not self.demo_only:
+            btn(row, "Видео", self.open_clip).pack(side="right")
         if self.demo_only:
-            self.devices = [SimpleNamespace(index=-1, name="Демо · без камеры")]
+            self.devices = [Source("Демо · без камеры")]
             self.cam["values"] = [self.devices[0].name]
             self.cam.current(0)
             self.choose()
@@ -175,7 +162,7 @@ class App:
         showinfo(
             "Laser Eyes · Подсказки",
             "1 или пробел — лазеры. 2 — гроза. 3 — вспышка.\n4 — замедление. 5 — сценка на 17 секунд. 0 — сброс.\n\n"
-            "Для Discord нажмите «Включить», затем выберите OBS Virtual Camera в настройках видео Discord. "
+            "Для видеосвязи нажмите «Включить», затем выберите OBS Virtual Camera в настройках видео приложения. "
             "Если камера занята, остановите вывод в OBS Studio. После смены источника включите передачу снова.\n\n"
             "Слева от стрелки указано разрешение камеры, справа — выход после увеличения. "
             "Если картинка тормозит, выберите «Оригинал».",
@@ -210,22 +197,24 @@ class App:
         if self.demo_only:
             return
         self.broadcast = False
-        self.devices = [
-            d
-            for d in enumerate_cameras(cv.CAP_DSHOW)
-            if "obs virtual" not in d.name.lower()
-        ]
-        self.devices.append(SimpleNamespace(index=-1, name="Демо · без камеры"))
+        self.devices = [Source("Демо · без камеры"), *cameras()]
         self.cam["values"] = [d.name for d in self.devices]
-        preferred = next(
-            (i for i, d in enumerate(self.devices) if "ivcam" in d.name.lower()), 0
-        )
-        self.cam.current(preferred)
+        self.cam.current(0)
         self.choose()
+
+    def open_clip(self):
+        path = filedialog.askopenfilename(
+            filetypes=[("Видео", "*.mp4 *.avi *.mov *.mkv *.webm")]
+        )
+        if path:
+            self.devices.append(Source(Path(path).name, Path(path)))
+            self.cam["values"] = [d.name for d in self.devices]
+            self.cam.current(len(self.devices) - 1)
+            self.choose()
 
     def choose(self, e=None):
         self.broadcast = False
-        self.source = self.devices[self.cam.current()].index
+        self.source = self.devices[self.cam.current()]
         self.r.focus_set()
 
     def toggle(self, e=None):
@@ -331,11 +320,11 @@ class App:
         self.cast.configure(
             text="Ошибка OBS · Повтор"
             if self.failed
-            else "Discord · Выключить"
+            else "Камера OBS · Выключить"
             if live
-            else "Discord · Ждём кадр"
+            else "Камера OBS · Ждём кадр"
             if self.broadcast
-            else "Discord · Включить",
+            else "Камера OBS · Включить",
             bg="#14684f" if live else "#a72845" if self.failed else "#5356cd",
         )
         self.update_modes()
@@ -347,15 +336,16 @@ class App:
             if src is None:
                 time.sleep(0.2)
                 continue
-            cap = Demo() if src == -1 else cv.VideoCapture(src, cv.CAP_DSHOW)
+            cap = None
             try:
-                self.fps = round(cap.get(cv.CAP_PROP_FPS)) or 24
+                cap = src.open()
+                self.fps = rate(cap)
                 last = time.monotonic()
                 count = 0
                 measured = 0
                 prev = None
                 shape = None
-                detector = None
+                tracker = Tracker()
                 while self.running and self.source == src:
                     ok, f = cap.read()
                     if not ok:
@@ -363,22 +353,15 @@ class App:
                         break
                     if self.source != src or not self.running:
                         break
-                    if self.mirror and src != -1:
+                    if self.mirror and src.device is not None:
                         f = cv.flip(f, 1)
                     h, w = f.shape[:2]
-                    if src != -1 and (detector is None or shape != (h, w)):
-                        shape = (h, w)
-                        prev = None
+                    if shape != (h, w):
                         self.fx.buffer.clear()
-                        dims = tuple(
-                            max(32, round(x * 14 / max(w, h)) * 32) for x in (w, h)
-                        )
-                        detector = cv.FaceDetectorYN.create(
-                            str(base / "face.onnx"), "", dims, 0.65
-                        )
-                    prev = cap.points if src == -1 else detect(f, detector, dims, prev)
+                        shape = (h, w)
+                    prev = cap.points if src.device is None else tracker.detect(f)
                     msg = "●  Глаза найдены" if prev is not None else "Лицо не видно"
-                    if src == -1:
+                    if src.device is None:
                         msg = "Демо · без камеры"
                     quality = self.quality
                     if quality:
@@ -412,7 +395,8 @@ class App:
             finally:
                 self.broadcast = False
                 self.fx.buffer.clear()
-                cap.release()
+                if cap is not None:
+                    cap.release()
                 self.disconnect()
             time.sleep(0.65)
 
