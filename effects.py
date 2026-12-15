@@ -9,7 +9,7 @@ def pixel(p):
     return tuple(np.rint(p).astype(int))
 
 
-def lasers(f, points, angle, age, color):
+def lasers(f, points, angle, age, color, style=0):
     a, b, n, left, right = points
     span = max(12, np.linalg.norm(b - a))
     mid = (a + b) * 0.5
@@ -27,21 +27,41 @@ def lasers(f, points, angle, age, color):
     h, w = f.shape[:2]
     reach = math.hypot(w, h) * min(1, age * 6)
     mask = np.zeros((h, w), np.uint8)
+    t = np.linspace(0, 1, 81)[:, None]
     for i, eye in enumerate((a, b)):
         ray = d + (eye - mid) * 0.19 / span
         ray /= max(0.001, np.linalg.norm(ray))
         side = np.array([-ray[1], ray[0]])
-        t = np.linspace(0, 1, 65)[:, None]
-        path = (
-            eye + ray * t * reach + side * size * 0.009 * np.sin(t * 147 + age * 65 + i)
-        )
-        rad = size * (0.047 + 0.056 * t)
-        cv.fillPoly(
-            mask,
-            [np.int32(np.vstack((path + side * rad, (path - side * rad)[::-1])))],
-            255,
-            cv.LINE_AA,
-        )
+        path = eye + ray * t * reach
+        if style == 0:
+            # Solid beam with a travelling ripple.
+            rad = size * (0.032 + 0.046 * t) * (0.93 + 0.07 * np.cos(45 * t - age * 18))
+            cv.fillPoly(
+                mask,
+                [np.int32(np.vstack((path + side * rad, (path - side * rad)[::-1])))],
+                235,
+                cv.LINE_AA,
+            )
+        elif style == 1:
+            # Two intertwined filaments and a fine core.
+            wave = (
+                side
+                * size
+                * 0.089
+                * np.sin(t * reach / size * 5 - age * 8)
+                * np.minimum(1, t * 20)
+            )
+            for sign in (-1, 1):
+                cv.polylines(
+                    mask,
+                    [np.int32(path + sign * wave)],
+                    False,
+                    235,
+                    max(1, int(size * 0.025)),
+                    cv.LINE_AA,
+                )
+            cv.line(mask, pixel(eye), pixel(path[-1]), 175, 1, cv.LINE_AA)
+        # Style 2 deliberately draws only the glowing eyes and lens flares.
         p = pixel(eye)
         cv.ellipse(
             mask,
@@ -58,14 +78,14 @@ def lasers(f, points, angle, age, color):
             q = (
                 np.array([math.cos(0.785 * k), math.sin(0.785 * k)])
                 * size
-                * (0.32 if k == 0 else 0.17)
+                * ((0.57 if style == 2 else 0.32) if k == 0 else 0.17)
             )
             cv.line(mask, pixel(eye - q), pixel(eye + q), 245, 1, cv.LINE_AA)
     small = cv.resize(mask, (w // 3, h // 3), interpolation=cv.INTER_AREA)
     glow = cv.addWeighted(
-        cv.GaussianBlur(small, (0, 0), max(1, size * 0.032)),
+        cv.GaussianBlur(small, (0, 0), min(8, max(1, size * 0.026))),
         1.5,
-        cv.GaussianBlur(small, (0, 0), max(2, size * 0.105)),
+        cv.GaussianBlur(small, (0, 0), min(14, max(2, size * 0.082))),
         1.65,
         0,
     )
@@ -75,14 +95,14 @@ def lasers(f, points, angle, age, color):
     cv.add(f, cv.cvtColor(mask, cv.COLOR_GRAY2BGR), f)
 
 
-def storm(f, t):
+def storm(f, t, calm=False):
     h, w = f.shape[:2]
     cycle = t / 1.26
     phase = cycle % 1
-    power = math.exp(-phase * 5)
+    power = 0.32 * math.sin(math.pi * phase) ** 2 if calm else math.exp(-phase * 5)
     cv.addWeighted(f, 0.91, f, 0, 0, f)
     cv.add(f, (22 + power * 45, 10 + power * 31, 4 + power * 20, 0), f)
-    if phase > 0.65:
+    if phase > 0.65 and not calm:
         return
     rng = np.random.default_rng(int(cycle) + 21)
     mask = np.zeros((h, w), np.uint8)
@@ -148,7 +168,7 @@ class Effects:
         self.buffer = deque(maxlen=125)
         self.since = None
 
-    def fire(self, f, t):
+    def fire(self, f, t, calm=False):
         x, y, r = self.x, self.y, self.radius
         scale = 115 / (1 + 0.38 * t)
         n = cv.remap(
@@ -174,10 +194,49 @@ class Effects:
             [np.maximum(0, p - 0.68) * 310 + p * 23, p * 175, p * 362], axis=2
         )
         cv.add(f, cv.resize(np.uint8(np.clip(layer, 0, 255)), f.shape[1::-1]), f)
+        # Embers follow repeatable arcs, independent of the frame rate.
+        h, w = f.shape[:2]
+        for j in range(56):
+            a = j * 2.39996
+            age = t - j % 9 * 0.043
+            if not 0 < age < 1.6:
+                continue
+            velocity = 0.54 + 0.075 * (j % 11)
+
+            def position(u):
+                radius = velocity * (1 - math.exp(-u * 2))
+                return round(w * (0.5 + 0.64 * math.cos(a) * radius)), round(
+                    h * (0.5 + 0.85 * math.sin(a) * radius + 0.29 * u * u)
+                )
+
+            energy = int(255 * (1 - age / 1.6))
+            cv.line(
+                f,
+                position(age),
+                position(max(0, age - 0.025)),
+                (energy // 4, energy * 3 // 4, energy),
+                1,
+                cv.LINE_AA,
+            )
+        if calm:
+            return
         flash = math.exp(-(((t - 0.31) / 0.17) ** 2))
         cv.add(f, (148 * flash, 131 * flash, 120 * flash, 0), f)
 
-    def render(self, f, pts, now, starts, angle, color):
+    def render(
+        self,
+        f,
+        pts,
+        now,
+        starts,
+        angle,
+        color,
+        *,
+        style=0,
+        strength=1.0,
+        calm=False,
+        prism=None,
+    ):
         laser, thunder, fire, slow = starts
         if slow is None:
             self.buffer.clear()
@@ -195,10 +254,25 @@ class Effects:
                 self.buffer.popleft()
             _, f, pts = self.buffer[0]
             f = f.copy()
+        if strength <= 0:
+            return f
+        blend = min(1.0, strength) * (0.70 if calm else 1.0)
+        original = f.copy() if blend < 1 else None
+        if prism is not None:
+            # Oscillating RGB split, compressed at the edges rather than wrapping.
+            h, w = f.shape[:2]
+            age = max(0, now - prism)
+            offset = max(1, int(w * (0.007 + 0.004 * math.sin(age * 3))))
+            blue, green, red = cv.split(f)
+            blue[:, offset:] = blue[:, :-offset].copy()
+            red[:, :-offset] = red[:, offset:].copy()
+            f = cv.merge([blue, green, red])
         if thunder is not None:
-            storm(f, now - thunder)
+            storm(f, max(0, now - thunder), calm)
         if laser is not None and pts is not None:
-            lasers(f, pts, angle, now - laser, color)
+            lasers(f, pts, angle, max(0, now - laser), color, style)
         if fire is not None and now - fire < 2.5:
-            self.fire(f, now - fire)
+            self.fire(f, max(0, now - fire), calm)
+        if original is not None:
+            cv.addWeighted(f, blend, original, 1 - blend, 0, f)
         return f
