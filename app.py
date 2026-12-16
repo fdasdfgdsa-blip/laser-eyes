@@ -622,7 +622,10 @@ class Window(QWidget):
             self.view.put(frame)
             self.stats.setText(stats)
         mix = self.engine.settings.mix.at(time.monotonic())
-        key = (status, live, error, self.engine.broadcast, mix)
+        path = (
+            self.phone.refresh_pairing() if self.phone and status == "waiting" else None
+        )
+        key = (status, live, error, self.engine.broadcast, mix, path)
         if key != self.last:
             self.last = key
             self.status.setText(

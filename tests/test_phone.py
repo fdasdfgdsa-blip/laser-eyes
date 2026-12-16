@@ -29,6 +29,21 @@ class PhoneTest(unittest.TestCase):
         s.sendall(struct.pack(">I", len(data)) + nonce + data)
         return s.recv(1)
 
+    def test_expired_link(self):
+        from urllib.error import HTTPError
+
+        opener = build_opener(ProxyHandler({}))
+        old = urldefrag(self.link.url).url
+        self.link.created -= 901
+        with self.assertRaises(HTTPError) as err:
+            opener.open(old, timeout=2)
+        self.assertEqual(err.exception.code, 410)
+        err.exception.close()
+        current = urldefrag(self.link.url).url
+        self.assertNotEqual(current, old)
+        with opener.open(current, timeout=2) as res:
+            self.assertIn(b"lenslink://pair", res.read())
+
     def test_pair(self):
         opener = build_opener(ProxyHandler({}))
         with opener.open(urldefrag(self.link.url).url, timeout=2) as res:

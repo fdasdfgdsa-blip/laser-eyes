@@ -104,22 +104,25 @@ class Handler(socketserver.StreamRequestHandler):
 
     def page(self, link):
         path = self.rfile.readline(512).split(b" ")[0]
-        if time.monotonic() - link.created > 900:
-            return
-        if path == link.path.encode():
-            body = PAGE.replace("APKPATH", link.path + "/LensLink.apk").encode()
+        status = "200 OK"
+        link.refresh_pairing()
+        current = link.path
+        if path == current.encode():
+            body = PAGE.replace("APKPATH", current + "/LensLink.apk").encode()
             kind = "text/html; charset=utf-8"
-        elif path == (link.path + "/LensLink.apk").encode() and APK.exists():
+        elif path == (current + "/LensLink.apk").encode() and APK.exists():
             body = APK.read_bytes()
             kind = "application/vnd.android.package-archive"
         else:
-            return
+            status = "410 Gone"
+            body = "Ссылка устарела. Снова отсканируй QR-код на экране ПК. / Scan the new QR code on your PC.".encode()
+            kind = "text/plain; charset=utf-8"
         for _ in range(64):
             if self.rfile.readline(4096) in (b"\r\n", b""):
                 break
         self.wfile.write(
             (
-                f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
             ).encode()
             + body
         )
@@ -156,12 +159,23 @@ class Phone:
         self.server = Server((ip, 0), Handler)
         self.server.slots = threading.BoundedSemaphore(6)
         self.server.link = self
-        self.url = (
-            f"http://{ip}:{self.server.server_address[1]}{self.path}#{self.key.hex()}"
-        )
         threading.Thread(
             target=self.server.serve_forever, args=(0.1,), daemon=True
         ).start()
+
+    @property
+    def url(self):
+        ip, port = self.server.server_address
+        return f"http://{ip}:{port}{self.path}#{self.key.hex()}"
+
+    def refresh_pairing(self):
+        # Rotate only the download URL. Never interrupt a running camera.
+        with self.lock:
+            now = time.monotonic()
+            if now - self.created >= 900:
+                self.created = now
+                self.path = "/" + secrets.token_urlsafe(18)
+            return self.path
 
     def get(self, prop):
         return 30
