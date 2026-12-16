@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import qrcode
 from PySide6.QtCore import QLocale, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import (
@@ -212,6 +213,8 @@ class Preview(QLabel):
         self.setWordWrap(True)
 
     def put(self, f):
+        # H.264 decoders can pad each row. Qt requires a contiguous memoryview.
+        f = np.ascontiguousarray(f)
         h, w = f.shape[:2]
         image = QImage(f.data, w, h, f.strides[0], QImage.Format_BGR888)
         self.setPixmap(
@@ -233,7 +236,6 @@ class PairCode(QLabel):
 
     def display(self, url):
         import cv2 as cv
-        import numpy as np
 
         if url != self.url:
             self.url = url
@@ -635,7 +637,7 @@ class Window(QWidget):
             return
         self.close_phone()
         self.phone = link
-        self.setWindowTitle("Laser Eyes · Lens Link 2.1")
+        self.setWindowTitle("Laser Eyes · Lens Link 2.1.1")
         self.sources.append(Source("Lens Link · " + ip, link))
         self.engine.select(self.sources[-1])
         self.populate()

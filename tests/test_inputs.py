@@ -13,7 +13,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from app import Window
+from app import Preview, Window
 from sources import Clip, Source, cameras
 
 
@@ -50,6 +50,16 @@ class InterfaceTest(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setStyle("Fusion")
+
+    def test_padded_phone_preview(self):
+        preview = Preview()
+        preview.resize(720, 480)
+        frame = np.zeros((480, 736, 3), np.uint8)[:, :720]
+        frame[:] = (10, 150, 230)
+        self.assertFalse(frame.flags.c_contiguous)
+        preview.put(frame)
+        color = preview.grab().toImage().pixelColor(360, 240)
+        self.assertEqual(color.getRgb(), (230, 150, 10, 255))
 
     def test_phone_panel(self):
         with (
