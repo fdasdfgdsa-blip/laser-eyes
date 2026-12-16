@@ -750,6 +750,9 @@ class Window(QWidget):
                         "Только домашняя сеть",
                         "Trusted Wi-Fi only",
                     ),
+                    "stalled": t(
+                        "Пауза · жду видео по Wi-Fi", "Paused · waiting for Wi-Fi video"
+                    ),
                     "phone": t("Телефон подключён", "Phone connected"),
                     "demo": t("Демо · камера не используется", "Demo · camera off"),
                     "loading": t("Подключение…", "Connecting…"),
@@ -762,6 +765,8 @@ class Window(QWidget):
                 self.show_pair()
             else:
                 self.pair_panel.hide()
+            if status == "stalled":
+                self.stats.clear()
             if status == "error":
                 self.stats.clear()
                 self.view.setText(
@@ -770,7 +775,9 @@ class Window(QWidget):
                         "No video. Check your source and select it again.",
                     )
                 )
-            self.cast.setEnabled(status not in ("loading", "error", "waiting"))
+            self.cast.setEnabled(
+                status not in ("loading", "error", "waiting", "stalled")
+            )
             self.cast.setChecked(live)
             self.cast.setText(
                 t("Остановить вывод", "Stop output")

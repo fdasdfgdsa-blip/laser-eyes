@@ -100,6 +100,18 @@ class PhoneTest(unittest.TestCase):
                     time.sleep(0.02)
                 self.assertEqual(state, "phone")
                 self.assertEqual(packet[0].shape, (320, 240, 3))
+                self.link.last -= 2
+                for _ in range(50):
+                    if studio.state == "stalled":
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(studio.state, "stalled")
+                self.assertEqual(self.send(sock, 2, self.link.key), b"\x01")
+                for _ in range(50):
+                    if studio.state == "phone":
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(studio.state, "phone")
         finally:
             studio.stop()
             studio.join(2)

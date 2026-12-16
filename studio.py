@@ -172,13 +172,16 @@ class Studio(threading.Thread):
                     with self.lock:
                         if self.generation != gen:
                             break
-                        if self.state != "waiting":
+                        # Keep the last preview during short network gaps.
+                        gap = time.monotonic() - cap.last
+                        paused = cap.sender is not None and gap < 5
+                        if self.state not in ("waiting", "stalled"):
                             self.output.close()
                             self.broadcast = self.live = False
-                            self.state = "waiting"
                             self.frame = None
                             fx.buffer.clear()
                             last = 0
+                        self.state = "stalled" if paused else "waiting"
                 continue
             cfg = self.settings
             h, w = f.shape[:2]
