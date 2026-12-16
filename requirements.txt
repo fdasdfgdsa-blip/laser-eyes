@@ -5,3 +5,4 @@ cv2-enumerate-cameras==1.4.0
 pyvirtualcam==0.15.0
 cryptography==51.0.1
 qrcode==8.2
+av==18.1.1

@@ -1,5 +1,6 @@
 """Thread-safe preview, local processing and opt-in virtual camera."""
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -158,6 +159,9 @@ class Studio(threading.Thread):
         tracker = Tracker()
         last = time.monotonic()
         frames = measured = 0
+        received = 0
+        last_total = last_bytes = 0
+        diagnostic = os.getenv("LENS_FPS_LOG")
         previous = None
         while not self.stopped.is_set() and gen == self.generation:
             ok, f = cap.read()
@@ -174,6 +178,7 @@ class Studio(threading.Thread):
                             self.state = "waiting"
                             self.frame = None
                             fx.buffer.clear()
+                            last = 0
                 continue
             cfg = self.settings
             h, w = f.shape[:2]
@@ -209,11 +214,32 @@ class Studio(threading.Thread):
                 prism=mix.prism,
             )
             frame = resize(frame, cfg.height)
+            if isinstance(cap, Phone) and (
+                last == 0 or last_total == 0 and frames == 0
+            ):
+                last = now
+                last_total = cap.total - 1
+                last_bytes = cap.octets
+                frames = 0
             frames += 1
             if now - last >= 1:
                 measured = round(frames / (now - last))
+                if isinstance(cap, Phone):
+                    received = round((cap.total - last_total) / (now - last))
+                    kbps = round((cap.octets - last_bytes) * 0.008 / (now - last))
+                    last_total, last_bytes = cap.total, cap.octets
+                    if diagnostic:
+                        try:
+                            with open(diagnostic, "a", encoding="ascii") as log:
+                                log.write(
+                                    f"{time.time():.1f} {cap.codec} {w}x{h} received={received} processed={measured} kbps={kbps}\n"
+                                )
+                        except OSError:
+                            diagnostic = None
                 frames, last = 0, now
             stats = f"{w}×{h}  →  {frame.shape[1]}×{frame.shape[0]}    /    {measured or '…'} FPS"
+            if isinstance(cap, Phone):
+                stats = f"{cap.codec}  {w}×{h}   IN {received} / OUT {measured} FPS"
             self.deliver(
                 gen,
                 frame,

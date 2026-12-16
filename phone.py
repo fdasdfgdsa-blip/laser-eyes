@@ -7,8 +7,10 @@ import socketserver
 import struct
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
+import av
 import cv2 as cv
 import numpy as np
 from cryptography.exceptions import InvalidTag
@@ -31,8 +33,8 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
 <title>Lens Link</title>
 <style>body{background:#10111a;color:#eee;font:18px/1.5 system-ui;margin:9vw auto;padding:24px;max-width:460px}small{color:#70edce;letter-spacing:3px}a{display:block;color:white;text-align:center;border-radius:16px;background:#303044;text-decoration:none;padding:17px;font-weight:bold}#pair{color:#10111a;background:#b9a2ff}p{color:#c3c0d0}</style>
 <small>LASER EYES / ANDROID</small><h1>Lens Link</h1>
-<p>1. Закрой iVCam на телефоне. Установи приложение один раз и вернись на эту страницу.</p>
-<a href="APKPATH">Скачать Lens Link · APK</a>
+<p>1. Установи или обнови Lens Link до 2.0. Вернись в браузер после установки.</p>
+<a href="APKPATH">Скачать Lens Link 2.0 · APK</a>
 <p>2. Открой приложение кнопкой ниже. Сверь код на обоих экранах, нажми «Начать» и разреши камеру.</p>
 <a id="pair">Подключить к ПК</a>
 <p>Держи телефон горизонтально. Для остановки нажми «Стоп». Не пересылай эту ссылку.</p>
@@ -45,10 +47,12 @@ document.querySelector('#pair').href='lenslink://pair?ip='+location.hostname+'&p
 
 
 class Handler(socketserver.StreamRequestHandler):
-    timeout = 6
+    timeout = 10
+    disable_nagle_algorithm = True
 
     def handle(self):
         link = self.server.link
+        decoder = None
         try:
             first = self.rfile.read(4)
             if first == b"GET ":
@@ -62,15 +66,31 @@ class Handler(socketserver.StreamRequestHandler):
                 if len(nonce) != 12:
                     return
                 payload = link.cipher.decrypt(nonce, self.rfile.read(size), None)
-                if payload[0] > 3 or payload[1:3] != b"\xff\xd8":
+                timestamp = None
+                if not payload:
                     return
-                frame = cv.imdecode(
-                    np.frombuffer(payload[1:], np.uint8),
-                    cv.IMREAD_COLOR | cv.IMREAD_IGNORE_ORIENTATION,
-                )
+                if 16 <= payload[0] <= 19 and len(payload) > 9:
+                    if decoder is None:
+                        decoder = av.CodecContext.create("h264", "r")
+                        decoder.thread_count = 1
+                    timestamp = struct.unpack_from(">q", payload, 1)[0] / 1000000
+                    decoded = decoder.decode(av.Packet(payload[9:]))
+                    if not decoded:
+                        self.wfile.write(b"\x01")
+                        first = self.rfile.read(4)
+                        continue
+                    frame = decoded[-1].to_ndarray(format="bgr24")
+                elif payload[0] <= 3 and payload[1:3] == b"\xff\xd8":
+                    frame = cv.imdecode(
+                        np.frombuffer(payload[1:], np.uint8),
+                        cv.IMREAD_COLOR | cv.IMREAD_IGNORE_ORIENTATION,
+                    )
+                else:
+                    return
+                rotation = payload[0] & 3
                 if frame is None or max(frame.shape[:2]) > 1920:
                     return
-                if payload[0]:
+                if rotation:
                     frame = cv.rotate(
                         frame,
                         (
@@ -78,7 +98,7 @@ class Handler(socketserver.StreamRequestHandler):
                             cv.ROTATE_90_CLOCKWISE,
                             cv.ROTATE_180,
                             cv.ROTATE_90_COUNTERCLOCKWISE,
-                        )[payload[0]],
+                        )[rotation],
                     )
                 with link.lock:
                     if link.sender is not None and link.sender is not self:
@@ -89,13 +109,14 @@ class Handler(socketserver.StreamRequestHandler):
                     if len(link.recent) > 512:
                         return
                     link.recent[nonce[:8]] = seq
+                    if link.sender is None:
+                        link.buffer.clear()
+                        link.origin = None
                     link.sender = self
-                    link.frame = frame
-                    link.last = time.monotonic()
-                    link.event.set()
+                    link.accept(frame, timestamp, size)
                 self.wfile.write(b"\x01")
                 first = self.rfile.read(4)
-        except (OSError, ValueError, InvalidTag, cv.error, IndexError):
+        except (OSError, ValueError, InvalidTag, cv.error, IndexError, av.FFmpegError):
             return
         finally:
             with link.lock:
@@ -152,6 +173,11 @@ class Phone:
         self.closed = threading.Event()
         self.last = 0
         self.frame = self.sender = None
+        self.buffer = deque(maxlen=5)
+        self.origin = None
+        self.codec = "JPEG"
+        self.total = 0
+        self.octets = 0
         self.recent = {}
         self.key = secrets.token_bytes(32)
         self.cipher = AESGCM(self.key)
@@ -180,12 +206,44 @@ class Phone:
     def get(self, prop):
         return 30
 
+    def accept(self, frame, stamp, size):
+        # Schedule by camera time, not by Wi-Fi packet arrival time.
+        now = time.monotonic()
+        self.codec = "H.264" if stamp is not None else "JPEG"
+        self.total += 1
+        self.octets += size
+        self.last = now
+        if stamp is None:
+            self.frame = frame
+        else:
+            offset = now - stamp
+            if self.origin is None or abs(offset - self.origin) > 0.5:
+                self.buffer.clear()
+                self.origin = offset
+            self.origin = min(self.origin + 0.00004, offset)
+            due = stamp + self.origin + 0.070
+            self.buffer.append((due, frame))
+        self.event.set()
+
     def read(self):
-        self.event.wait(0.1)
-        with self.lock:
-            self.event.clear()
-            f, self.frame = self.frame, None
-        return True, f
+        deadline = time.monotonic() + 0.1
+        while not self.closed.is_set():
+            with self.lock:
+                self.event.clear()
+                now = time.monotonic()
+                if self.frame is not None:
+                    f, self.frame = self.frame, None
+                    return True, f
+                if self.buffer and self.buffer[0][0] <= now:
+                    # Skip late frames only if a fresher one is already due.
+                    while len(self.buffer) > 1 and self.buffer[1][0] <= now:
+                        self.buffer.popleft()
+                    return True, self.buffer.popleft()[1]
+                wake = min(deadline, self.buffer[0][0]) if self.buffer else deadline
+                if now >= deadline:
+                    break
+            self.event.wait(max(0, wake - now))
+        return True, None
 
     def release(self):
         if self.closed.is_set():
@@ -201,3 +259,4 @@ class Phone:
                 except OSError:
                     pass
             self.frame = None
+            self.buffer.clear()
