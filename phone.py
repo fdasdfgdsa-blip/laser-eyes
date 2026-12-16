@@ -16,6 +16,7 @@ import numpy as np
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+PAIRING_TTL = 15 * 60
 APK = Path(__file__).parent / "android" / "LensLink.apk"
 
 
@@ -65,7 +66,8 @@ class Handler(socketserver.StreamRequestHandler):
                 nonce = self.rfile.read(12)
                 if len(nonce) != 12:
                     return
-                payload = link.cipher.decrypt(nonce, self.rfile.read(size), None)
+                cipher = link.cipher
+                payload = cipher.decrypt(nonce, self.rfile.read(size), None)
                 timestamp = None
                 if not payload:
                     return
@@ -101,6 +103,9 @@ class Handler(socketserver.StreamRequestHandler):
                         )[rotation],
                     )
                 with link.lock:
+                    # Manual refresh may invalidate this frame during decoding.
+                    if cipher is not link.cipher:
+                        return
                     if link.sender is not None and link.sender is not self:
                         return
                     seq = int.from_bytes(nonce[8:], "big")
@@ -126,8 +131,7 @@ class Handler(socketserver.StreamRequestHandler):
     def page(self, link):
         path = self.rfile.readline(512).split(b" ")[0]
         status = "200 OK"
-        link.refresh_pairing()
-        current = link.path
+        current = link.refresh_pairing()
         if path == current.encode():
             body = PAGE.replace("APKPATH", current + "/LensLink.apk").encode()
             kind = "text/html; charset=utf-8"
@@ -195,11 +199,19 @@ class Phone:
         ip, port = self.server.server_address
         return f"http://{ip}:{port}{self.path}#{self.key.hex()}"
 
-    def refresh_pairing(self):
-        # Rotate only the download URL. Never interrupt a running camera.
+    def refresh_pairing(self, *, manual=False):
+        # Automatic expiry only affects browser links. Manual renewal also
+        # revokes previous camera credentials while no sender is streaming.
         with self.lock:
             now = time.monotonic()
-            if now - self.created >= 900:
+            if manual and self.sender is None:
+                self.key = secrets.token_bytes(32)
+                self.cipher = AESGCM(self.key)
+                self.recent.clear()
+                self.frame = None
+                self.buffer.clear()
+                self.origin = None
+            if (manual and self.sender is None) or now - self.created >= PAIRING_TTL:
                 self.created = now
                 self.path = "/" + secrets.token_urlsafe(18)
             return self.path

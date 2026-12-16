@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from phone import APK, Phone, addresses
+from phone import APK, PAIRING_TTL, Phone, addresses
 from sources import Source, cameras
 from studio import Studio
 
@@ -204,7 +204,10 @@ class Preview(QLabel):
         super().__init__()
         self.setAlignment(Qt.AlignCenter)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background:#06070b;border-radius:12px;color:#c3badf;")
+        self.setObjectName("preview")
+        self.setStyleSheet(
+            "QLabel#preview {background:#06070b;border-radius:12px;color:#c3badf;}"
+        )
         self.setWordWrap(True)
 
     def put(self, f):
@@ -215,6 +218,52 @@ class Preview(QLabel):
                 image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             )
         )
+
+
+class PairCode(QLabel):
+    """Render whole black and white modules at the display pixel density."""
+
+    def __init__(self):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setAlignment(Qt.AlignCenter)
+        self.url = None
+        self.rendered = None
+
+    def display(self, url):
+        import cv2 as cv
+        import numpy as np
+
+        if url != self.url:
+            self.url = url
+            self.rendered = None
+            detector = cv.QRCodeDetector()
+            for mask in (None, *range(8)):
+                code = qrcode.QRCode(border=4, mask_pattern=mask)
+                code.add_data(url, optimize=0)
+                self.modules = np.where(code.get_matrix(), 0, 255).astype(np.uint8)
+                sample = cv.resize(
+                    self.modules, None, fx=6, fy=6, interpolation=cv.INTER_NEAREST
+                )
+                if detector.detectAndDecode(sample)[0] == url:
+                    break
+        n = len(self.modules)
+        ratio = self.devicePixelRatioF()
+        step = max(1, int(min(self.width(), self.height(), 620) * ratio / n))
+        if self.rendered == (step, ratio):
+            return
+        self.rendered = (step, ratio)
+        size = step * n
+        bitmap = cv.resize(self.modules, (size, size), interpolation=cv.INTER_NEAREST)
+        img = QImage(bitmap.data, size, size, size, QImage.Format_Grayscale8)
+        pixmap = QPixmap.fromImage(img)
+        pixmap.setDevicePixelRatio(ratio)
+        self.setPixmap(pixmap)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.url:
+            self.display(self.url)
 
 
 class Window(QWidget):
@@ -324,6 +373,36 @@ class Window(QWidget):
         self.view = Preview()
         self.view.mouseDoubleClickEvent = lambda e: self.fullscreen()
         main.addWidget(self.view, 1)
+        self.pair_panel = QFrame()
+        self.pair_panel.setObjectName("card")
+        box(self.view, pad=0).addWidget(self.pair_panel)
+        pairing = box(self.pair_panel, spacing=12, pad=12)
+        self.qr = PairCode()
+        pairing.addStretch(1)
+        pairing.addWidget(self.qr, 12)
+        instructions = box(None, True, 6)
+        pairing.addLayout(instructions)
+        pairing.addStretch(1)
+        instructions.addStretch()
+        label(instructions, "Lens Link  2.1", "title")
+        label(
+            instructions,
+            t(
+                "1. Выбери ту же сеть Wi-Fi.\n2. Сканируй QR камерой.\n3. Открой ссылку на телефоне.",
+                "1. Join the PC’s Wi-Fi network.\n2. Scan with the phone camera.\n3. Open the link on your phone.",
+            ),
+        )
+        self.pair_info = label(instructions, "", "stat")
+        self.renew = button(
+            instructions,
+            t("Обновить QR", "Refresh QR"),
+            self.renew_pair,
+            t("Старый код перестанет работать", "Invalidate the previous code"),
+        )
+        self.renew.setObjectName("primary")
+        self.qr.setMinimumWidth(159)
+        instructions.addStretch()
+        self.pair_panel.hide()
         info = row(main)
         self.status = label(info, "")
         info.addStretch()
@@ -439,8 +518,6 @@ class Window(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.phone and self.engine.state == "waiting":
-            QTimer.singleShot(50, self.show_pair)
         if hasattr(self, "buttons"):
             self.fit_tiles()
 
@@ -518,6 +595,7 @@ class Window(QWidget):
             return
         self.close_phone()
         self.phone = link
+        self.setWindowTitle("Laser Eyes · Lens Link 2.1")
         self.sources.append(Source("Lens Link · " + ip, link))
         self.engine.select(self.sources[-1])
         self.populate()
@@ -527,35 +605,21 @@ class Window(QWidget):
 
     def close_phone(self):
         if self.phone:
+            self.setWindowTitle("Laser Eyes")
             self.phone.release()
             self.phone = None
             self.sources = [s for s in self.sources if not isinstance(s.device, Phone)]
 
-    def show_pair(self):
-        if not self.phone or self.engine.state != "waiting":
-            return
-        import cv2 as cv
-        import numpy as np
+    def renew_pair(self):
+        if self.phone and self.engine.state == "waiting":
+            self.phone.refresh_pairing(manual=True)
+            self.paint_frame()
 
-        for mask in (None, *range(8)):
-            code = qrcode.QRCode(border=4, mask_pattern=mask)
-            code.add_data(self.phone.url, optimize=0)
-            matrix = code.get_matrix()
-            n = len(matrix)
-            size = max(
-                n * 3,
-                min(self.view.width() - 12, self.view.height() - 12, n * 7) // n * n,
-            )
-            bitmap = cv.resize(
-                np.where(matrix, 0, 255).astype(np.uint8),
-                (size, size),
-                interpolation=cv.INTER_NEAREST,
-            )
-            if cv.QRCodeDetector().detectAndDecode(bitmap)[0] == self.phone.url:
-                break
-        image = QImage(bitmap.data, size, size, size, QImage.Format_Grayscale8)
-        self.view.setPixmap(QPixmap.fromImage(image))
-        self.stats.setText("Lens Link   /   " + self.phone.key.hex()[:6])
+    def show_pair(self):
+        self.view.clear()
+        self.pair_panel.show()
+        self.qr.display(self.phone.url)
+        self.stats.setText(self.tr2("F11  ·  Увеличить QR", "F11  ·  Enlarge QR"))
 
     def refresh(self):
         self.close_phone()
@@ -625,14 +689,24 @@ class Window(QWidget):
         path = (
             self.phone.refresh_pairing() if self.phone and status == "waiting" else None
         )
+        if path:
+            left = max(
+                0, math.ceil(PAIRING_TTL + self.phone.created - time.monotonic())
+            )
+            code = self.phone.key.hex()[:6]
+            self.pair_info.setText(
+                self.tr2("Код ", "Code ")
+                + f"{code}   ·   {left // 60:02}:{left % 60:02}"
+            )
+            self.renew.setEnabled(self.phone.sender is None)
         key = (status, live, error, self.engine.broadcast, mix, path)
         if key != self.last:
             self.last = key
             self.status.setText(
                 {
                     "waiting": t(
-                        "Сканируй QR · только домашний Wi-Fi",
-                        "Scan QR · trusted Wi-Fi only",
+                        "Только домашняя сеть",
+                        "Trusted Wi-Fi only",
                     ),
                     "phone": t("Телефон подключён", "Phone connected"),
                     "demo": t("Демо · камера не используется", "Demo · camera off"),
@@ -642,8 +716,10 @@ class Window(QWidget):
                     "error": t("Нет видео", "No video"),
                 }[status]
             )
-            if status == "waiting":
+            if path:
                 self.show_pair()
+            else:
+                self.pair_panel.hide()
             if status == "error":
                 self.stats.clear()
                 self.view.setText(

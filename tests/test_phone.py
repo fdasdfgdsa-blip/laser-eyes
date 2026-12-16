@@ -44,6 +44,27 @@ class PhoneTest(unittest.TestCase):
         with opener.open(current, timeout=2) as res:
             self.assertIn(b"lenslink://pair", res.read())
 
+    def test_manual_refresh(self):
+        from urllib.error import HTTPError
+
+        old = urldefrag(self.link.url).url
+        previous = self.link.key
+        self.link.refresh_pairing(manual=True)
+        opener = build_opener(ProxyHandler({}))
+        with self.assertRaises(HTTPError) as err:
+            opener.open(old, timeout=2)
+        self.assertEqual(err.exception.code, 410)
+        err.exception.close()
+        with socket.create_connection(self.addr, timeout=2) as sock:
+            self.assertEqual(self.send(sock, 1, previous), b"")
+        with socket.create_connection(self.addr, timeout=2) as sock:
+            current = self.link.key
+            self.assertEqual(self.send(sock, 1, current), b"\x01")
+            self.link.refresh_pairing(manual=True)
+            self.link.created -= 901
+            self.link.refresh_pairing()
+            self.assertEqual(self.send(sock, 2, current), b"\x01")
+
     def test_pair(self):
         opener = build_opener(ProxyHandler({}))
         with opener.open(urldefrag(self.link.url).url, timeout=2) as res:

@@ -51,6 +51,44 @@ class InterfaceTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setStyle("Fusion")
 
+    def test_phone_panel(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("app.cameras", return_value=[]),
+            patch("app.addresses", return_value=["127.0.0.1"]),
+            patch("app.APK") as apk,
+            patch(
+                "app.QSettings",
+                return_value=QSettings(
+                    str(Path(tmp) / "test.ini"), QSettings.IniFormat
+                ),
+            ),
+        ):
+            apk.exists.return_value = True
+            win = Window(False, "ru")
+            try:
+                win.show()
+                win.connect_phone()
+                deadline = time.monotonic() + 5
+                while not win.qr.url and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                self.assertTrue(win.pair_panel.isVisible())
+                self.assertEqual(win.qr.url, win.phone.url)
+                old = win.phone.key
+                win.renew.click()
+                self.assertNotEqual(win.phone.key, old)
+                self.assertEqual(win.qr.url, win.phone.url)
+                self.assertEqual(win.qr.pixmap().width(), win.qr.pixmap().height())
+                win.fullscreen()
+                win.fullscreen()
+                win.select(0)
+                win.paint_frame()
+                self.assertTrue(win.pair_panel.isHidden())
+            finally:
+                win.close()
+                self.app.processEvents()
+
     def test_private_demo(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
