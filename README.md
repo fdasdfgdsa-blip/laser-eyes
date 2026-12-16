@@ -8,13 +8,23 @@ Turn a webcam, a phone camera or a video file into a live effects feed on Window
 
 **Try it without a camera.** Laser Eyes starts with an animated pilot. Nothing is sent to a virtual camera until you turn on output. Some effects include bright flashes. Use **Reduce flashes** and lower the intensity before trying the show if needed.
 
+[Download v2.1.1 for Windows with Lens Link 2.1](https://github.com/fdasdfgdsa-blip/laser-eyes/releases/download/v2.1.1/LaserEyes-2.1.1.zip) · [What changed](CHANGELOG.md) · [Android setup](docs/phone.md) · [Privacy and licenses](docs/distribution.md)
+
 ## Start here
 
 1. Install [Python 3.11 for 64-bit Windows](https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe) with **Install Now**. Skip this if you already have Python 3.11 x64.
-2. [Download the project ZIP](https://github.com/fdasdfgdsa-blip/laser-eyes/archive/refs/heads/main.zip). Right-click it, select **Extract All** and open the extracted folder.
+2. [Download LaserEyes-2.1.1.zip](https://github.com/fdasdfgdsa-blip/laser-eyes/releases/download/v2.1.1/LaserEyes-2.1.1.zip). Right-click it, select **Extract All** and open the extracted folder.
 3. Double-click **LaserEyes.cmd**. The first run downloads dependencies and tests the installation. Keep the console window open. When you see the pilot, press **Space**.
 
 Next time, open **LaserEyes.cmd** directly. **Demo.cmd** limits the input to the pilot and skips camera enumeration. Use the **RU** or **EN** button to change languages.
+
+## Use your Android phone over Wi-Fi
+
+1. Open **LensLink.cmd** in the extracted release. Put the phone and PC on the same trusted home network. Press **F11** for a larger QR.
+2. Scan with the phone camera. Install the included APK from your PC, then return to the phone browser. The Android controls are in Russian.
+3. Tap **Подключить к ПК** (Connect to PC), compare the six characters on both screens and tap **Начать** (Start). Allow camera access. Start at 480p, Auto and H.264. Tap **Стоп** to stop.
+
+The release ZIP includes the signed APK. GitHub’s automatic source archives require [building the APK](docs/phone.md#build-from-source) or copying it from the release. You can use a regular webcam without installing anything on a phone.
 
 ## Choose a source
 
@@ -56,4 +66,4 @@ Shortcuts work while the window has focus. Face tracking follows the largest det
 
 ## License
 
-The original Laser Eyes code and documentation are available under the [MIT License](LICENSE). The [YuNet model notice](LICENSE-YuNet.txt) and each dependency’s own license apply separately. The source archive includes the model, not the installed Python packages.
+The original Laser Eyes code and documentation are available under the [MIT License](LICENSE). The [YuNet model notice](LICENSE-YuNet.txt) and each dependency’s own license apply separately. The source archive includes the model. Setup installs Python packages separately under their own licenses.
