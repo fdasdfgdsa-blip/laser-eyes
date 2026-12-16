@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -400,6 +401,7 @@ class Window(QWidget):
             t("Старый код перестанет работать", "Invalidate the previous code"),
         )
         self.renew.setObjectName("primary")
+        button(instructions, t("Другие приложения", "Other apps"), self.phone_apps)
         self.qr.setMinimumWidth(159)
         instructions.addStretch()
         self.pair_panel.hide()
@@ -572,6 +574,44 @@ class Window(QWidget):
         self.inputs.setCurrentIndex(self.sources.index(self.engine.source))
         self.inputs.blockSignals(False)
 
+    def phone_apps(self, checked=False, *, notice=""):
+        t = self.tr2
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t("Камера по Wi-Fi", "Wi-Fi webcam"))
+        dialog.setFixedWidth(440)
+        layout = box(dialog, True, 14, 22)
+        if notice:
+            label(layout, notice).setWordWrap(True)
+        label(layout, t("Другие приложения для телефона", "Other phone apps"), "title")
+        for name, url, hint in (
+            (
+                "Iriun Webcam",
+                "https://iriun.com/",
+                t("Автоматический поиск по Wi-Fi.", "Automatic discovery over Wi-Fi."),
+            ),
+            (
+                "DroidCam",
+                "https://droidcam.app/windows/",
+                t(
+                    "Можно ввести IP телефона вручную.",
+                    "Supports manual phone IP entry.",
+                ),
+            ),
+        ):
+            link = label(
+                layout, f'<a style="color:#c4acff" href="{url}">{name} ↗</a><br>{hint}'
+            )
+            link.setOpenExternalLinks(True)
+        label(
+            layout,
+            t(
+                "Установи выбранное приложение на телефон и его клиент на ПК. Запусти оба в одной сети. Когда появится видео, нажми ↻ рядом со списком камер в Laser Eyes и выбери Iriun Webcam или DroidCam Video. Обновление списка завершит сеанс Lens Link.",
+                "Install the phone app and its Windows client. Start both on the same network. Once video appears, click ↻ next to the camera list in Laser Eyes and select Iriun Webcam or DroidCam Video. Refreshing the list ends the Lens Link session.",
+            ),
+        ).setWordWrap(True)
+        button(layout, t("Закрыть", "Close"), dialog.accept)
+        dialog.exec()
+
     def connect_phone(self):
         try:
             ips = addresses()
@@ -591,7 +631,7 @@ class Window(QWidget):
                     return
             link = Phone(ip)
         except (OSError, RuntimeError) as err:
-            QMessageBox.warning(self, "Lens Link", str(err))
+            self.phone_apps(notice=str(err))
             return
         self.close_phone()
         self.phone = link
