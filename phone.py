@@ -173,7 +173,8 @@ class Phone:
         self.closed = threading.Event()
         self.last = 0
         self.frame = self.sender = None
-        self.buffer = deque(maxlen=5)
+        self.buffer = deque(maxlen=9)
+        self.delay = 0.070
         self.origin = None
         self.codec = "JPEG"
         self.total = 0
@@ -220,8 +221,15 @@ class Phone:
             if self.origin is None or abs(offset - self.origin) > 0.5:
                 self.buffer.clear()
                 self.origin = offset
+                self.delay = 0.070
+            # Bound delay even after a long Wi-Fi stall. Ease back to the
+            # low-latency target once packet delivery becomes regular again.
             self.origin = min(self.origin + 0.00004, offset)
-            due = stamp + self.origin + 0.070
+            jitter = offset - self.origin
+            self.delay = min(0.220, max(0.070, self.delay - 0.0007, jitter + 0.018))
+            due = max(now, stamp + self.origin + self.delay)
+            if self.buffer:
+                due = min(now + 0.250, max(due, self.buffer[-1][0] + 0.026))
             self.buffer.append((due, frame))
         self.event.set()
 

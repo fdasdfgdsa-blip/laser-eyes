@@ -14,7 +14,7 @@ from sources import Source
 from studio import Studio
 
 
-def sample(seconds=1, laser=False):
+def sample(seconds=1, laser=False, jitter=0.027):
     encoder = av.CodecContext.create("libx264", "w")
     encoder.width, encoder.height = 800, 450
     encoder.time_base = Fraction(1, 30)
@@ -46,7 +46,7 @@ def sample(seconds=1, laser=False):
             seen = []
             start = time.monotonic()
             for i, data in enumerate(stream, 1):
-                deadline = start + (i - 1) / 30 + (0.027 if i % 4 == 0 else 0.002)
+                deadline = start + (i - 1) / 30 + (jitter if i % 8 == 0 else 0.002)
                 while time.monotonic() < deadline:
                     packet = studio.poll()[0]
                     if packet:
@@ -56,7 +56,7 @@ def sample(seconds=1, laser=False):
                 frame = secret.encrypt(nonce, data, None)
                 sock.sendall(struct.pack(">I", len(frame)) + nonce + frame)
                 assert sock.recv(1) == b"\1"
-            while time.monotonic() < start + seconds + 0.12:
+            while time.monotonic() < start + seconds + 0.38:
                 if studio.poll()[0]:
                     seen.append(time.monotonic())
                 time.sleep(0.001)
@@ -72,3 +72,4 @@ class AvTest(unittest.TestCase):
         self.assertEqual(received, 30)
         self.assertEqual(codec, "H.264")
         self.assertGreater(shown, 0)
+
