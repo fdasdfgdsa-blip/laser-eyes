@@ -6,7 +6,7 @@ $bt=Join-Path $sdk 'build-tools\36.0.0'
 $jar=Join-Path $sdk 'platforms\android-37.0\android.jar'
 New-Item -ItemType Directory -Force "$build\classes" | Out-Null
 function AssertSuccess { if($LASTEXITCODE -ne 0){throw "Android build failed"} }
-javac -encoding UTF-8 -source 8 -target 8 -classpath $jar -d "$build\classes" "$root\Main.java"
+javac -encoding UTF-8 -source 8 -target 8 -classpath $jar -d "$build\classes" "$root\Main.java" "$root\VideoStream.java"
 AssertSuccess
 $classes=(Get-ChildItem "$build\classes" -Recurse -Filter *.class).FullName
 & "$bt\d8.bat" --min-api 26 --lib $jar --output $build $classes
