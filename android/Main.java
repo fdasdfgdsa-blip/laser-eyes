@@ -1,6 +1,7 @@
 package studio.lasereyes.link;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -22,13 +23,31 @@ import javax.crypto.spec.*;
 
 @SuppressWarnings("deprecation")
 public final class Main extends Activity implements SurfaceHolder.Callback {
-    SurfaceView preview;
+    final class CameraPreview extends SurfaceView {
+        int frameW = 16, frameH = 9, angle;
+        CameraPreview() { super(Main.this); }
+
+        void setFrame(int w, int h, int rotation) {
+            frameW = w;
+            frameH = h;
+            angle = rotation;
+            requestLayout();
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int[] size = CaptureProfile.fit(MeasureSpec.getSize(widthSpec),
+                    MeasureSpec.getSize(heightSpec), frameW, frameH, angle);
+            setMeasuredDimension(size[0], size[1]);
+        }
+    }
+
+    CameraPreview preview;
     TextView status;
-    Button start,quality,flip;
+    Button start,quality,flip,format;
     Camera camera;
     int width,height,rotation;
     boolean ready,front=false,active;
-    int mode=1;
+    int mode=1, aspect=0;
     boolean avc=true;
     Button codec;
     WifiManager.WifiLock wifi;
@@ -52,39 +71,83 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
         Session(boolean avc){window=new Semaphore(avc?12:3);new SecureRandom().nextBytes(nonce);}
         void close(){try{socket.close();}catch(IOException ignored){} if(stream!=null)stream.close();}
     }
-    Button button(LinearLayout layout,String text,View.OnClickListener click){
-        Button b=new Button(this);
-        b.setText(text);b.setAllCaps(false);b.setOnClickListener(click);
-        layout.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
+    int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    Button button(LinearLayout layout, String text, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setOnClickListener(click);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff303145));
+        layout.addView(b, new LinearLayout.LayoutParams(-1, dp(48)));
+        return b;
     }
-    @Override public void onCreate(Bundle state){
+
+    interface Selection { void select(int index); }
+
+    void choose(Button button, String title, String[] choices, int current, Selection apply) {
+        new AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(choices, current, (dialog, index) -> {
+                dialog.dismiss();
+                if (index == current) return;
+                apply.select(index);
+                button.setText(choices[index]);
+                if (session != null) {
+                    stop("Переключение…");
+                    begin();
+                }
+            }).setNegativeButton("Отмена", null).show();
+    }
+
+    @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout root=new LinearLayout(this);
-        root.setBackgroundColor(0xff10111a);
-        preview=new SurfaceView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setBackgroundColor(0xff080910);
+        FrameLayout stage = new FrameLayout(this);
+        root.addView(stage, new LinearLayout.LayoutParams(0, -1, 1));
+        preview = new CameraPreview();
         preview.getHolder().addCallback(this);
-        root.addView(preview,new LinearLayout.LayoutParams(0,-1,1));
-        LinearLayout side=new LinearLayout(this);
-        side.setOrientation(LinearLayout.VERTICAL);side.setGravity(Gravity.CENTER);
-        side.setPadding(16,12,16,12);
-        root.addView(side,new LinearLayout.LayoutParams((int)(220*getResources().getDisplayMetrics().density),-1));
-        status=new TextView(this);status.setTextSize(15);status.setTextColor(0xffc7b3ff);
+        stage.addView(preview, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setBackgroundColor(0xff171821);
+        side.setPadding(dp(10), dp(6), dp(10), dp(6));
+        root.addView(side, new LinearLayout.LayoutParams(dp(222), -1));
+        status = new TextView(this);
+        status.setTextSize(14);
+        status.setTextColor(0xffd5c9ff);
         status.setGravity(Gravity.CENTER);
-        side.addView(status,new LinearLayout.LayoutParams(-1,0,1));
-        start=button(side,"Начать",v->{if(session==null)begin();else stop("Остановлено");});
-        flip=button(side,"Сменить камеру",v->{front=!front;restart();});
-        quality=button(side,"480p · баланс",v->{
-            mode=(mode+2)%3;
-            quality.setText(new String[]{"360p · быстрый","480p · баланс","720p · детали"}[mode]);
-            restart();
+        status.setMinHeight(dp(54));
+        side.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        start = button(side, "Начать", v -> {
+            if (session == null) begin();
+            else stop("Остановлено");
         });
-        codec=button(side,"H.264 · 30 FPS",v->{
-            avc=!avc; codec.setText(avc?"H.264 · 30 FPS":"JPEG · резерв");
-            restart();
-        });
-        setContentView(root);pair(getIntent());
+        start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffb49aff));
+        start.setTextColor(0xff170d30);
+
+        ScrollView scroll = new ScrollView(this);
+        side.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(settings);
+        String[] lenses = {"Основная камера", "Фронтальная камера"};
+        String[] sizes = {"360p · экономия", "480p · баланс", "720p · детали"};
+        String[] ratios = {"Формат · авто", "16:9 · широкий", "4:3 · классический"};
+        String[] formats = {"H.264 · до 30 FPS", "JPEG · резерв"};
+        flip = button(settings, lenses[0], v -> choose(flip, "Камера", lenses,
+                front ? 1 : 0, i -> front = i == 1));
+        quality = button(settings, sizes[mode], v -> choose(quality, "Разрешение", sizes,
+                mode, i -> mode = i));
+        format = button(settings, ratios[aspect], v -> choose(format, "Предпочтительный формат",
+                ratios, aspect, i -> aspect = i));
+        codec = button(settings, formats[0], v -> choose(codec, "Передача по Wi-Fi", formats,
+                avc ? 0 : 1, i -> avc = i == 0));
+        setContentView(root);
+        pair(getIntent());
     }
-    void restart(){boolean was=session!=null;stop("Готово");if(was)begin();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);pair(intent);}
     void pair(Intent intent){
         stop("Сканируй QR на ПК и нажми «Подключить» на странице в браузере");
@@ -118,7 +181,7 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
         if(old!=null)old.close();
         if(wifi!=null&&wifi.isHeld())wifi.release();
         wifi=null;
-        if(camera!=null){camera.setPreviewCallback(null);camera.release();camera=null;}
+        if(camera!=null){camera.setPreviewCallbackWithBuffer(null);camera.release();camera=null;}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(start!=null){start.setText("Начать");status.setText(message);}
     }
@@ -162,8 +225,9 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
                         if(session==s)stop("Сбой H.264. Выбери JPEG или другой размер");
                     });}
                 });
-                s.stream.open(this,preview.getHolder(),front,mode,getWindowManager().getDefaultDisplay().getRotation()*90);
+                s.stream.open(this,preview.getHolder(),front,mode,aspect,getWindowManager().getDefaultDisplay().getRotation()*90);
                 width=s.stream.width;height=s.stream.height;
+                preview.setFrame(width,height,s.stream.rotation);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 status.setText("H.264 · "+width+"×"+height);
                 return;
@@ -179,8 +243,8 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             Camera.Parameters params=camera.getParameters();
             int score=Integer.MAX_VALUE;
             for(Camera.Size z:params.getSupportedPreviewSizes()){
-                int d=Math.abs(z.width-new int[]{640,854,1280}[mode])+2*Math.abs(z.height-new int[]{360,480,720}[mode]);
-                if(d<score&&z.width<=1920&&z.height<=1080){score=d;width=z.width;height=z.height;}
+                int d=CaptureProfile.score(z.width,z.height,mode,aspect,0);
+                if(d<score){score=d;width=z.width;height=z.height;}
             }
             if(score==Integer.MAX_VALUE)throw new IOException();
             params.setPreviewSize(width,height);params.setPreviewFormat(ImageFormat.NV21);
@@ -188,6 +252,7 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             camera.setParameters(params);
             int angle=getWindowManager().getDefaultDisplay().getRotation()*90;
             rotation=(info.orientation+(front?angle:360-angle))%360;
+            preview.setFrame(width,height,rotation);
             camera.setDisplayOrientation(front?(360-rotation)%360:rotation);
             camera.setPreviewDisplay(preview.getHolder());
             final int w=width,h=height,r=rotation;

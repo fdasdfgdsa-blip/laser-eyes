@@ -32,7 +32,7 @@ final class VideoStream {
     private CameraCaptureSession capture;
     private MediaCodec encoder;
     private Surface input;
-    private int rotation;
+    int rotation;
     private int maxBitrate;
     private volatile int bitrate;
     private Thread drain;
@@ -42,7 +42,7 @@ final class VideoStream {
     VideoStream(Sink sink) { this.sink = sink; }
 
     @SuppressLint("MissingPermission")
-    void open(Context context, SurfaceHolder preview, boolean front, int mode, int angle)
+    void open(Context context, SurfaceHolder preview, boolean front, int mode, int aspect, int angle)
             throws Exception {
         CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         for (String id : manager.getCameraIdList()) {
@@ -55,13 +55,13 @@ final class VideoStream {
             Size[] sizes = map.getOutputSizes(MediaCodec.class);
             if (sizes == null) continue;
             int best = Integer.MAX_VALUE;
-            int goal = new int[]{360,480,720}[mode];
+            Size[] previews = map.getOutputSizes(SurfaceHolder.class);
+            if (previews == null) continue;
             for (Size z : sizes) {
                 int w = z.getWidth(), h = z.getHeight();
-                if (w>1280 || h>720 || w<320 || h<240 || w<h) continue;
-                if (!Arrays.asList(map.getOutputSizes(SurfaceHolder.class)).contains(z)) continue;
+                if (!Arrays.asList(previews).contains(z)) continue;
                 long min = map.getOutputMinFrameDuration(MediaCodec.class,z);
-                int score = 4*Math.abs(h-goal)+Math.abs(w-goal*16/9)+(min>35000000?5000:0);
+                int score = CaptureProfile.score(w,h,mode,aspect,min);
                 if (score<best) { best=score; width=w; height=h; }
             }
             if (best==Integer.MAX_VALUE) continue;

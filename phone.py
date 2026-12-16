@@ -33,8 +33,8 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
 <title>Lens Link</title>
 <style>body{background:#10111a;color:#eee;font:18px/1.5 system-ui;margin:9vw auto;padding:24px;max-width:460px}small{color:#70edce;letter-spacing:3px}a{display:block;color:white;text-align:center;border-radius:16px;background:#303044;text-decoration:none;padding:17px;font-weight:bold}#pair{color:#10111a;background:#b9a2ff}p{color:#c3c0d0}</style>
 <small>LASER EYES / ANDROID</small><h1>Lens Link</h1>
-<p>1. Установи или обнови Lens Link до 2.0. Вернись в браузер после установки.</p>
-<a href="APKPATH">Скачать Lens Link 2.0 · APK</a>
+<p>1. Установи или обнови Lens Link до 2.1. Вернись в браузер после установки.</p>
+<a href="APKPATH">Скачать Lens Link 2.1 · APK</a>
 <p>2. Открой приложение кнопкой ниже. Сверь код на обоих экранах, нажми «Начать» и разреши камеру.</p>
 <a id="pair">Подключить к ПК</a>
 <p>Держи телефон горизонтально. Для остановки нажми «Стоп». Не пересылай эту ссылку.</p>
