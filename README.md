@@ -21,7 +21,8 @@ Next time, open **LaserEyes.cmd** directly. **Demo.cmd** limits the input to the
 | What you have | What to do |
 | --- | --- |
 | Built-in webcam, USB camera or capture card | Pick it from the top-left list. Use ↻ to refresh the list and return to the pilot. |
-| Phone | Connect it using a webcam app or USB webcam mode. Once Windows exposes a DirectShow camera, select that device. |
+| Android over Wi-Fi | Open **LensLink.cmd** and scan the QR code. [Lens Link setup](docs/phone.md) requires a local APK build when starting from source. |
+| Other phone apps | Start Iriun Webcam, DroidCam or another DirectShow webcam app. Click ↻ and select the new camera. USB webcam mode also works on supported phones. |
 | Local video | Click **File…** and choose an MP4, MOV, MKV, AVI or WebM clip. Playback loops silently. Codec support varies. |
 | No camera | Stay in demo mode. You can try every effect and even send the pilot to a call. |
 
