@@ -22,3 +22,9 @@ QR обновляется автоматически каждые 15 минут 
 On Windows with JDK 17, Android SDK platform android-37.0 and Build Tools 36.0.0, run .\android\build.ps1 from PowerShell. The script creates a local signing key under android/build. Do not share that directory. The receiver expects android/LensLink.apk. A build signed with a different key cannot update an existing install in place.
 
 Launch LensLink.cmd on a trusted LAN. Scan the code, install the APK once, then return to the phone browser and tap the second button. Verify the PC address and short code before starting the camera. The pairing page is served over local HTTP and expires after 15 minutes. Keep the QR private.
+
+## Обновление 1.1
+
+Нажми «Стоп» на телефоне. Когда на ПК появится QR-код, снова отсканируй его, скачай APK и выбери «Обновить». Вернись в браузер и нажми «Подключить к ПК». Начни с 480p. Если кадров мало, коснись кнопки «480p · баланс», чтобы перейти на «360p · быстрый». Устройство выбирает ближайшее доступное разрешение.
+
+На телефоне FPS показывает число кадров, подтверждённых приёмником за секунду. Задержка в мс измеряется от отправки до подтверждения. Она не включает захват на телефоне, вывод на экран и задержку приложения для видеозвонков. В режиме передачи приложение запрашивает у Android режим Wi-Fi с низкой задержкой. Расход батареи может вырасти.

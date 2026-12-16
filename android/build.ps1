@@ -23,7 +23,8 @@ if(!(Test-Path $keystore)){
  keytool -genkeypair -alias lenslink -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Lens Link Local' -keystore $keystore -storepass:file "$build\sign.pass"
  AssertSuccess
 }
-& "$bt\apksigner.bat" sign --ks $keystore --ks-pass "file:$build\sign.pass" --out "$root\LensLink.apk" "$build\aligned.apk"
+& "$bt\apksigner.bat" sign --ks $keystore --ks-pass "file:$build\sign.pass" --out "$build\candidate.apk" "$build\aligned.apk"
 AssertSuccess
-& "$bt\apksigner.bat" verify --verbose "$root\LensLink.apk"
+& "$bt\apksigner.bat" verify --verbose "$build\candidate.apk"
 AssertSuccess
+Copy-Item "$build\candidate.apk" "$root\LensLink.apk" -Force

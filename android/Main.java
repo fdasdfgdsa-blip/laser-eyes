@@ -7,6 +7,8 @@ import android.graphics.*;
 import android.hardware.Camera;
 import android.net.Uri;
 import android.os.Bundle;
+import android.net.wifi.WifiManager;
+import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -25,7 +27,9 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
     Button start,quality,flip;
     Camera camera;
     int width,height,rotation;
-    boolean ready,front=false,hd=false,active;
+    boolean ready,front=false,active;
+    int mode=1;
+    WifiManager.WifiLock wifi;
     String host;
     int port;
     byte[] key;
@@ -36,7 +40,11 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
         final Socket socket=new Socket();
         final AtomicBoolean busy=new AtomicBoolean();
         final byte[] nonce=new byte[12];
+        // Keep a small window of in-flight frames instead of blocking capture on each reply.
+        final Semaphore window=new Semaphore(3);
+        final ArrayBlockingQueue<Long> pending=new ArrayBlockingQueue<>(3);
         int sequence;
+        volatile int jpegQuality;
         DataOutputStream out;
         Session(){new SecureRandom().nextBytes(nonce);}
         void close(){try{socket.close();}catch(IOException ignored){}}
@@ -62,7 +70,11 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
         side.addView(status,new LinearLayout.LayoutParams(-1,0,1));
         start=button(side,"Начать",v->{if(session==null)begin();else stop("Остановлено");});
         flip=button(side,"Сменить камеру",v->{front=!front;restart();});
-        quality=button(side,"Качество: 480p",v->{hd=!hd;quality.setText(hd?"Качество: 720p":"Качество: 480p");restart();});
+        quality=button(side,"480p · баланс",v->{
+            mode=(mode+2)%3;
+            quality.setText(new String[]{"360p · быстрый","480p · баланс","720p · детали"}[mode]);
+            restart();
+        });
         setContentView(root);pair(getIntent());
     }
     void restart(){boolean was=session!=null;stop("Готово");if(was)begin();}
@@ -97,6 +109,8 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
     void stop(String message){
         Session old=session;session=null;
         if(old!=null)old.close();
+        if(wifi!=null&&wifi.isHeld())wifi.release();
+        wifi=null;
         if(camera!=null){camera.setPreviewCallback(null);camera.release();camera=null;}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(start!=null){start.setText("Начать");status.setText(message);}
@@ -114,7 +128,8 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             try{
                 s.socket.connect(new InetSocketAddress(ip,p),4000);
                 s.socket.setTcpNoDelay(true);s.socket.setSoTimeout(3500);
-                s.out=new DataOutputStream(s.socket.getOutputStream());
+                s.out=new DataOutputStream(new BufferedOutputStream(s.socket.getOutputStream(),262144));
+                new Thread(()->acknowledge(s),"Lens-ACK").start();
                 runOnUiThread(()->{if(session==s)open(s);});
             }catch(Exception e){fail(s);}
         });
@@ -132,7 +147,7 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             Camera.Parameters params=camera.getParameters();
             int score=Integer.MAX_VALUE;
             for(Camera.Size z:params.getSupportedPreviewSizes()){
-                int d=Math.abs(z.width-(hd?1280:854))+2*Math.abs(z.height-(hd?720:480));
+                int d=Math.abs(z.width-new int[]{640,854,1280}[mode])+2*Math.abs(z.height-new int[]{360,480,720}[mode]);
                 if(d<score&&z.width<=1920&&z.height<=1080){score=d;width=z.width;height=z.height;}
             }
             if(score==Integer.MAX_VALUE)throw new IOException();
@@ -143,16 +158,62 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             rotation=(info.orientation+(front?angle:360-angle))%360;
             camera.setDisplayOrientation(front?(360-rotation)%360:rotation);
             camera.setPreviewDisplay(preview.getHolder());
-            final int w=width,h=height,r=rotation,q=hd?78:68;
+            final int w=width,h=height,r=rotation;
+            s.jpegQuality=new int[]{42,55,72}[mode];
+            int[] range=null;
+            for(int[] option:params.getSupportedPreviewFpsRange()){
+                if(option[1]==30000 && (range==null||option[0]>range[0]))range=option;
+            }
+            if(range!=null){
+                try{params.setPreviewFpsRange(range[0],range[1]);camera.setParameters(params);}
+                catch(RuntimeException ignored){}
+            }
+            try{
+                WifiManager manager=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+                wifi=manager.createWifiLock(android.os.Build.VERSION.SDK_INT>=29?
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY:WifiManager.WIFI_MODE_FULL_HIGH_PERF,"LensLink:Camera");
+                wifi.acquire();
+            }catch(RuntimeException ignored){wifi=null;}
             final byte[] secret=key;
-            camera.setPreviewCallback((data,c)->{
-                if(session!=s||data==null||!s.busy.compareAndSet(false,true))return;
-                worker.execute(()->send(s,data,w,h,r,q,secret));
+            for(int i=0;i<3;i++)camera.addCallbackBuffer(new byte[w*h*3/2]);
+            camera.setPreviewCallbackWithBuffer((data,c)->{
+                if(session!=s||data==null)return;
+                if(!s.busy.compareAndSet(false,true)){c.addCallbackBuffer(data);return;}
+                if(!s.window.tryAcquire()){s.busy.set(false);c.addCallbackBuffer(data);return;}
+                worker.execute(()->{
+                    try{send(s,data,w,h,r,s.jpegQuality,secret);}
+                    finally{runOnUiThread(()->{if(session==s&&camera==c)c.addCallbackBuffer(data);});}
+                });
             });
             camera.startPreview();
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             status.setText("Камера · "+w+"×"+h);
         }catch(Exception e){stop("Камера недоступна · закрой iVCam");}
+    }
+    void acknowledge(Session s){
+        try{
+            InputStream in=s.socket.getInputStream();
+            long start=SystemClock.elapsedRealtime();
+            int count=0;
+            while(session==s){
+                if(in.read()!=1)throw new IOException();
+                Long sent=s.pending.poll();
+                if(sent==null)throw new IOException();
+                long now=SystemClock.elapsedRealtime();
+                long latency=now-sent;
+                s.window.release();
+                count++;
+                if(now-start>=1000){
+                    final int fps=Math.round(count*1000f/(now-start));
+                    start=now;count=0;
+                    if(latency>160||fps<12)s.jpegQuality=Math.max(32,s.jpegQuality-6);
+                    else if(latency<75&&fps>=22)s.jpegQuality=Math.min(new int[]{48,65,76}[mode],s.jpegQuality+2);
+                    runOnUiThread(()->{
+                        if(session==s)status.setText("Lens Link 1.1 · "+fps+" FPS\n"+width+"×"+height+" · "+latency+" мс");
+                    });
+                }
+            }
+        }catch(IOException e){fail(s);}
     }
     void send(Session s,byte[] data,int w,int h,int r,int q,byte[] secret){
         try{
@@ -163,8 +224,8 @@ public final class Main extends Activity implements SurfaceHolder.Callback {
             Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(secret,"AES"),new GCMParameterSpec(128,s.nonce));
             byte[] frame=cipher.doFinal(buf.toByteArray());
-            s.out.writeInt(frame.length);s.out.write(s.nonce);s.out.write(frame);
-            if(s.socket.getInputStream().read()!=1)throw new IOException();
+            s.pending.add(SystemClock.elapsedRealtime());
+            s.out.writeInt(frame.length);s.out.write(s.nonce);s.out.write(frame);s.out.flush();
             if(s.sequence==1)runOnUiThread(()->{if(session==s)status.setText("В эфире · "+w+"×"+h+"\n"+host);});
         }catch(Exception e){fail(s);}
         finally{s.busy.set(false);}
